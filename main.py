@@ -17,9 +17,11 @@ import os
 import random
 import re
 import sqlite3
+import ssl
 import sys
 import threading
 import time
+import urllib.parse
 
 from telegram import Update, User
 from telegram.constants import ParseMode
@@ -73,94 +75,183 @@ def _default_db_path() -> str:
 DB_PATH = _default_db_path()
 
 # --------------------------------------------------------- база данных ----
+# Если у проекта есть переменная DATABASE_URL (аддон Postgres на EthioDeploy),
+# всё хранится в Postgres: данные переживают перезапуски и деплои.
+# Если её нет, используется файл SQLite. На хостинге без постоянного диска
+# этот файл пропадает при каждом деплое.
 _db_lock = threading.Lock()
 _db = None
+_use_pg = False
+
+
+def _connect_pg(url: str):
+    import pg8000.dbapi  # ставится из requirements.txt
+
+    u = urllib.parse.urlparse(url)
+    params = dict(
+        user=urllib.parse.unquote(u.username or ""),
+        password=urllib.parse.unquote(u.password or ""),
+        host=u.hostname,
+        port=u.port or 5432,
+        database=(u.path or "/").lstrip("/") or None,
+        timeout=30,
+    )
+    mode = (urllib.parse.parse_qs(u.query).get("sslmode") or [""])[0]
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    if mode == "disable":
+        attempts = [None]
+    elif mode in ("require", "verify-ca", "verify-full"):
+        attempts = [ctx, None]
+    else:
+        attempts = [None, ctx]
+    last_err = None
+    for ssl_ctx in attempts:
+        try:
+            return pg8000.dbapi.connect(ssl_context=ssl_ctx, **params)
+        except Exception as e:  # пробуем следующий вариант (с SSL / без SSL)
+            last_err = e
+    raise last_err
+
+
+def _exec(sql: str, params=(), fetch=None):
+    """Выполнить запрос (вызывать только под _db_lock). fetch: None / 'one' / 'all'."""
+    global _db
+    if _use_pg:
+        sql = sql.replace("?", "%s")
+    for attempt in (1, 2):
+        try:
+            cur = _db.cursor()
+            cur.execute(sql, params)
+            result = None
+            if fetch == "one":
+                result = cur.fetchone()
+            elif fetch == "all":
+                result = cur.fetchall()
+            _db.commit()
+            return result
+        except Exception as e:
+            if not _use_pg or attempt == 2:
+                raise
+            log.warning("Потеряно соединение с Postgres (%r), переподключаюсь...", e)
+            try:
+                _db.close()
+            except Exception:
+                pass
+            _db = _connect_pg(os.environ["DATABASE_URL"].strip())
+
+
+def db_run(sql: str, params=(), fetch=None):
+    with _db_lock:
+        return _exec(sql, params, fetch)
 
 
 def db_init() -> None:
-    global _db
-    folder = os.path.dirname(DB_PATH)
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-    _db = sqlite3.connect(DB_PATH, check_same_thread=False)
-    _db.execute(
-        """
-        CREATE TABLE IF NOT EXISTS members (
-            chat_id    INTEGER NOT NULL,
-            user_id    INTEGER NOT NULL,
-            username   TEXT,
-            first_name TEXT,
-            last_seen  INTEGER,
-            PRIMARY KEY (chat_id, user_id)
+    global _db, _use_pg
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url:
+        try:
+            _db = _connect_pg(url)
+            _use_pg = True
+            log.info(
+                "Использую базу PostgreSQL (хост %s). Данные сохраняются между деплоями.",
+                urllib.parse.urlparse(url).hostname,
+            )
+        except Exception as e:
+            log.error(
+                "Не удалось подключиться к Postgres: %r. Временно использую файл SQLite, "
+                "после деплоя данные пропадут!",
+                e,
+            )
+    if not _use_pg:
+        folder = os.path.dirname(DB_PATH)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        _db = sqlite3.connect(DB_PATH, check_same_thread=False)
+        if not DB_PATH.startswith("/data/") and not os.environ.get("DB_PATH"):
+            log.warning(
+                "База лежит в обычном файле (%s). Если у хостинга нет постоянного диска, "
+                "все данные (участники и аура) пропадут при деплое. "
+                "Подключите аддон Postgres.",
+                DB_PATH,
+            )
+        else:
+            log.info("База данных SQLite: %s", DB_PATH)
+
+    with _db_lock:
+        _exec(
+            """
+            CREATE TABLE IF NOT EXISTS members (
+                chat_id    BIGINT NOT NULL,
+                user_id    BIGINT NOT NULL,
+                username   TEXT,
+                first_name TEXT,
+                last_seen  BIGINT,
+                PRIMARY KEY (chat_id, user_id)
+            )
+            """
         )
-        """
-    )
-    _db.execute(
-        """
-        CREATE TABLE IF NOT EXISTS luxmax (
-            chat_id  INTEGER NOT NULL,
-            user_id  INTEGER NOT NULL,
-            points   INTEGER NOT NULL DEFAULT 0,
-            last_ts  INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (chat_id, user_id)
+        _exec(
+            """
+            CREATE TABLE IF NOT EXISTS luxmax (
+                chat_id  BIGINT NOT NULL,
+                user_id  BIGINT NOT NULL,
+                points   BIGINT NOT NULL DEFAULT 0,
+                last_ts  BIGINT NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, user_id)
+            )
+            """
         )
-        """
-    )
-    _db.commit()
-    log.info("База данных готова: %s", DB_PATH)
+    log.info("База данных готова.")
 
 
 def remember(chat_id: int, user: User | None) -> None:
     """Запоминаем участника группы (ботов не сохраняем)."""
     if user is None or user.is_bot:
         return
-    with _db_lock:
-        _db.execute(
-            """
-            INSERT INTO members (chat_id, user_id, username, first_name, last_seen)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(chat_id, user_id) DO UPDATE SET
-                username   = excluded.username,
-                first_name = excluded.first_name,
-                last_seen  = excluded.last_seen
-            """,
-            (chat_id, user.id, user.username, user.first_name, int(time.time())),
-        )
-        _db.commit()
+    db_run(
+        """
+        INSERT INTO members (chat_id, user_id, username, first_name, last_seen)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id, user_id) DO UPDATE SET
+            username   = excluded.username,
+            first_name = excluded.first_name,
+            last_seen  = excluded.last_seen
+        """,
+        (chat_id, user.id, user.username, user.first_name, int(time.time())),
+    )
 
 
 def forget(chat_id: int, user_id: int) -> None:
-    with _db_lock:
-        _db.execute(
-            "DELETE FROM members WHERE chat_id = ? AND user_id = ?",
-            (chat_id, user_id),
-        )
-        _db.commit()
+    db_run(
+        "DELETE FROM members WHERE chat_id = ? AND user_id = ?",
+        (chat_id, user_id),
+    )
 
 
 def get_member(chat_id: int, user_id: int):
-    with _db_lock:
-        return _db.execute(
-            "SELECT user_id, username, first_name FROM members "
-            "WHERE chat_id = ? AND user_id = ?",
-            (chat_id, user_id),
-        ).fetchone()
+    return db_run(
+        "SELECT user_id, username, first_name FROM members "
+        "WHERE chat_id = ? AND user_id = ?",
+        (chat_id, user_id),
+        "one",
+    )
 
 
 def candidates(chat_id: int, exclude_ids: list[int]):
-    with _db_lock:
-        rows = _db.execute(
-            "SELECT user_id, username, first_name FROM members WHERE chat_id = ?",
-            (chat_id,),
-        ).fetchall()
+    rows = db_run(
+        "SELECT user_id, username, first_name FROM members WHERE chat_id = ?",
+        (chat_id,),
+        "all",
+    )
     return [r for r in rows if r[0] not in exclude_ids]
 
 
 def count_members(chat_id: int) -> int:
-    with _db_lock:
-        return _db.execute(
-            "SELECT COUNT(*) FROM members WHERE chat_id = ?", (chat_id,)
-        ).fetchone()[0]
+    return db_run(
+        "SELECT COUNT(*) FROM members WHERE chat_id = ?", (chat_id,), "one"
+    )[0]
 
 
 def lux_try(chat_id: int, user_id: int):
@@ -171,17 +262,18 @@ def lux_try(chat_id: int, user_id: int):
     """
     now = int(time.time())
     with _db_lock:
-        row = _db.execute(
+        row = _exec(
             "SELECT points, last_ts FROM luxmax WHERE chat_id = ? AND user_id = ?",
             (chat_id, user_id),
-        ).fetchone()
-        points, last_ts = row if row else (0, 0)
+            "one",
+        )
+        points, last_ts = (int(row[0]), int(row[1])) if row else (0, 0)
         left = LUX_COOLDOWN_SECONDS - (now - last_ts)
         if row and left > 0:
             return ("wait", left)
         gained = random.randint(LUX_MIN, LUX_MAX)
         new_points = points + gained
-        _db.execute(
+        _exec(
             """
             INSERT INTO luxmax (chat_id, user_id, points, last_ts)
             VALUES (?, ?, ?, ?)
@@ -191,7 +283,6 @@ def lux_try(chat_id: int, user_id: int):
             """,
             (chat_id, user_id, new_points, now),
         )
-        _db.commit()
     return ("ok", gained, points, new_points)
 
 
