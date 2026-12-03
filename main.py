@@ -5,6 +5,7 @@ MOGG BOT — Telegram-бот для групп.
   Моггнуть          — ответом на сообщение другого участника
   Кого я моггаю     — бот выберет случайного участника
   Кто меня моггает  — бот выберет случайного участника
+  Луксмаксить       — набрать ауру и прокачать уровень (раз в 2 часа)
 
 Служебные команды: /start, /ping, /stats
 """
@@ -46,6 +47,18 @@ log = logging.getLogger("mogg-bot")
 # ----------------------------------------------------------- настройки ----
 COOLDOWN_SECONDS = 20
 
+# --- Луксмаксить ---
+LUX_COOLDOWN_SECONDS = 2 * 60 * 60   # раз в 2 часа
+LUX_POINTS_PER_LEVEL = 1000          # ауры на каждый уровень
+LUX_MIN, LUX_MAX = 1, 100            # сколько ауры даёт одна попытка
+
+# Уровни по порядку. Картинки: level_01.jpg ... level_13.jpg
+LEVELS = [
+    "саб 1", "саб 2", "саб 3", "саб 4", "саб 5",
+    "ltn", "mtn", "htn", "htn+", "chad", "chad light",
+    "true adam", "Absolute beauty of Adam",
+]
+
 
 def _default_db_path() -> str:
     """Если у хостинга есть постоянный диск /data — кладём базу туда."""
@@ -78,6 +91,17 @@ def db_init() -> None:
             username   TEXT,
             first_name TEXT,
             last_seen  INTEGER,
+            PRIMARY KEY (chat_id, user_id)
+        )
+        """
+    )
+    _db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS luxmax (
+            chat_id  INTEGER NOT NULL,
+            user_id  INTEGER NOT NULL,
+            points   INTEGER NOT NULL DEFAULT 0,
+            last_ts  INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (chat_id, user_id)
         )
         """
@@ -139,6 +163,64 @@ def count_members(chat_id: int) -> int:
         ).fetchone()[0]
 
 
+def lux_try(chat_id: int, user_id: int):
+    """
+    Пытаемся сделать «Луксмаксить».
+    Возвращает ("wait", секунд_осталось) если рано,
+    или ("ok", получено, очков_до, очков_после).
+    """
+    now = int(time.time())
+    with _db_lock:
+        row = _db.execute(
+            "SELECT points, last_ts FROM luxmax WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        ).fetchone()
+        points, last_ts = row if row else (0, 0)
+        left = LUX_COOLDOWN_SECONDS - (now - last_ts)
+        if row and left > 0:
+            return ("wait", left)
+        gained = random.randint(LUX_MIN, LUX_MAX)
+        new_points = points + gained
+        _db.execute(
+            """
+            INSERT INTO luxmax (chat_id, user_id, points, last_ts)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                points  = excluded.points,
+                last_ts = excluded.last_ts
+            """,
+            (chat_id, user_id, new_points, now),
+        )
+        _db.commit()
+    return ("ok", gained, points, new_points)
+
+
+def level_of(points: int) -> int:
+    return min(points // LUX_POINTS_PER_LEVEL, len(LEVELS) - 1)
+
+
+def level_photo_path(level: int) -> str | None:
+    """Ищем level_XX.jpg рядом с main.py (или в папке levels)."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    name = f"level_{level + 1:02d}.jpg"
+    for folder in (base, os.path.join(base, "levels")):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def format_wait(seconds: int) -> str:
+    seconds = max(int(seconds), 1)
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    if h:
+        return f"{h} ч {m} мин"
+    if m:
+        return f"{m} мин"
+    return f"{s} сек"
+
+
 # -------------------------------------------------------------- помощники --
 def mention(user_id: int, username: str | None, first_name: str | None) -> str:
     """@username, а если его нет — кликабельное имя по ID."""
@@ -167,6 +249,7 @@ COMMANDS = {
     "моггнуть": "mogg",
     "кого я моггаю": "whom",
     "кто меня моггает": "who",
+    "луксмаксить": "lux",
 }
 
 _last_use: dict[tuple[str, int], float] = {}
@@ -193,6 +276,50 @@ async def say(update: Update, text: str) -> None:
 
 
 # ------------------------------------------------------------ обработчики --
+async def handle_lux(update: Update, chat, user) -> None:
+    result = lux_try(chat.id, user.id)
+    if result[0] == "wait":
+        await say(
+            update,
+            f"⏳ Луксмаксить можно раз в 2 часа. Подожди ещё {format_wait(result[1])}.",
+        )
+        return
+
+    _, gained, before, after = result
+    old_level = level_of(before)
+    level = level_of(after)
+    name = LEVELS[level]
+
+    if level == len(LEVELS) - 1:
+        progress = f"Сейчас ты {html.escape(name)} — это максимальный уровень 👑 (всего ауры: {after})."
+    else:
+        need = (level + 1) * LUX_POINTS_PER_LEVEL - after
+        progress = (
+            f"Сейчас ты {html.escape(name)}, "
+            f"до {html.escape(LEVELS[level + 1])} осталось {need} ауры."
+        )
+
+    text = f"И так луксмаксер, ты получил +{gained} ауры! {progress}"
+    if level > old_level:
+        text += f"\n🎉 Новый уровень: {html.escape(name)}!"
+
+    log.info("Луксмаксить: %s +%s, всего %s, уровень %s", user.id, gained, after, name)
+
+    path = level_photo_path(level)
+    if path:
+        try:
+            with open(path, "rb") as f:
+                await update.effective_message.reply_photo(
+                    photo=f, caption=text, parse_mode=ParseMode.HTML
+                )
+            return
+        except Exception as e:  # если картинка не отправилась — шлём хотя бы текст
+            log.warning("Не удалось отправить картинку %s: %r", path, e)
+    else:
+        log.warning("Нет картинки для уровня %s (level_%02d.jpg)", name, level + 1)
+    await say(update, text)
+
+
 async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
     chat = update.effective_chat
@@ -227,6 +354,11 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     log.info("Команда '%s' от пользователя %s", cmd, user.id)
+
+    # Луксмаксить — свой кулдаун (2 часа), хранится в базе
+    if cmd == "lux":
+        await handle_lux(update, chat, user)
+        return
 
     # 3) Кулдаун
     left = cooldown_left(cmd, user.id)
@@ -280,7 +412,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Добавь меня в группу и пиши там:\n"
         "• Моггнуть (ответом на чьё-то сообщение)\n"
         "• Кого я моггаю\n"
-        "• Кто меня моггает\n\n"
+        "• Кто меня моггает\n"
+        "• Луксмаксить (раз в 2 часа)\n\n"
         "Проверка, что я жив: /ping"
     )
 
