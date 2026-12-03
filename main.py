@@ -1,0 +1,386 @@
+"""
+MOGG BOT — Telegram-бот для групп.
+
+Команды (писать обычным сообщением в группе):
+  Моггнуть          — ответом на сообщение другого участника
+  Кого я моггаю     — бот выберет случайного участника
+  Кто меня моггает  — бот выберет случайного участника
+
+Служебные команды: /start, /ping, /stats
+"""
+
+import asyncio
+import html
+import logging
+import os
+import random
+import re
+import sqlite3
+import sys
+import threading
+import time
+
+from telegram import Update, User
+from telegram.constants import ParseMode
+from telegram.error import Conflict, InvalidToken, NetworkError
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+# ---------------------------------------------------------------- логи ----
+logging.basicConfig(
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    level=logging.INFO,
+    stream=sys.stdout,
+)
+# Библиотека httpx пишет в логи адреса запросов, в которых виден токен.
+# Прячем эти строки, чтобы токен нигде не засветился.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+log = logging.getLogger("mogg-bot")
+
+# ----------------------------------------------------------- настройки ----
+COOLDOWN_SECONDS = 20
+
+
+def _default_db_path() -> str:
+    """Если у хостинга есть постоянный диск /data — кладём базу туда."""
+    env_path = os.environ.get("DB_PATH", "").strip()
+    if env_path:
+        return env_path
+    if os.path.isdir("/data") and os.access("/data", os.W_OK):
+        return "/data/mogg.db"
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "mogg.db")
+
+
+DB_PATH = _default_db_path()
+
+# --------------------------------------------------------- база данных ----
+_db_lock = threading.Lock()
+_db = None
+
+
+def db_init() -> None:
+    global _db
+    folder = os.path.dirname(DB_PATH)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    _db = sqlite3.connect(DB_PATH, check_same_thread=False)
+    _db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS members (
+            chat_id    INTEGER NOT NULL,
+            user_id    INTEGER NOT NULL,
+            username   TEXT,
+            first_name TEXT,
+            last_seen  INTEGER,
+            PRIMARY KEY (chat_id, user_id)
+        )
+        """
+    )
+    _db.commit()
+    log.info("База данных готова: %s", DB_PATH)
+
+
+def remember(chat_id: int, user: User | None) -> None:
+    """Запоминаем участника группы (ботов не сохраняем)."""
+    if user is None or user.is_bot:
+        return
+    with _db_lock:
+        _db.execute(
+            """
+            INSERT INTO members (chat_id, user_id, username, first_name, last_seen)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET
+                username   = excluded.username,
+                first_name = excluded.first_name,
+                last_seen  = excluded.last_seen
+            """,
+            (chat_id, user.id, user.username, user.first_name, int(time.time())),
+        )
+        _db.commit()
+
+
+def forget(chat_id: int, user_id: int) -> None:
+    with _db_lock:
+        _db.execute(
+            "DELETE FROM members WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        )
+        _db.commit()
+
+
+def get_member(chat_id: int, user_id: int):
+    with _db_lock:
+        return _db.execute(
+            "SELECT user_id, username, first_name FROM members "
+            "WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+        ).fetchone()
+
+
+def candidates(chat_id: int, exclude_ids: list[int]):
+    with _db_lock:
+        rows = _db.execute(
+            "SELECT user_id, username, first_name FROM members WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchall()
+    return [r for r in rows if r[0] not in exclude_ids]
+
+
+def count_members(chat_id: int) -> int:
+    with _db_lock:
+        return _db.execute(
+            "SELECT COUNT(*) FROM members WHERE chat_id = ?", (chat_id,)
+        ).fetchone()[0]
+
+
+# -------------------------------------------------------------- помощники --
+def mention(user_id: int, username: str | None, first_name: str | None) -> str:
+    """@username, а если его нет — кликабельное имя по ID."""
+    if username:
+        return "@" + html.escape(username)
+    name = html.escape(first_name or "Участник")
+    return f'<a href="tg://user?id={user_id}">{name}</a>'
+
+
+def mention_user(user: User) -> str:
+    return mention(user.id, user.username, user.first_name)
+
+
+def mention_row(row) -> str:
+    return mention(row[0], row[1], row[2])
+
+
+def normalize(text: str) -> str:
+    """'Моггнуть!' -> 'моггнуть', 'Кого  я моггаю?' -> 'кого я моггаю'."""
+    text = text.lower().replace("ё", "е")
+    text = re.sub(r"[^\w\s]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+COMMANDS = {
+    "моггнуть": "mogg",
+    "кого я моггаю": "whom",
+    "кто меня моггает": "who",
+}
+
+_last_use: dict[tuple[str, int], float] = {}
+
+
+def cooldown_left(cmd: str, user_id: int) -> int:
+    last = _last_use.get((cmd, user_id))
+    if last is None:
+        return 0
+    left = COOLDOWN_SECONDS - (time.monotonic() - last)
+    return int(left) + 1 if left > 0 else 0
+
+
+def start_cooldown(cmd: str, user_id: int) -> None:
+    _last_use[(cmd, user_id)] = time.monotonic()
+
+
+async def say(update: Update, text: str) -> None:
+    await update.effective_message.reply_text(
+        text,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+# ------------------------------------------------------------ обработчики --
+async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if msg is None or chat is None:
+        return
+
+    preview = (msg.text or "")[:40].replace("\n", " ")
+    log.info(
+        "Сообщение: чат=%s (%s) от=%s текст='%s'",
+        chat.id,
+        chat.title,
+        user.id if user else None,
+        preview,
+    )
+
+    # 1) Собираем участников
+    remember(chat.id, user)
+    if msg.new_chat_members:
+        for u in msg.new_chat_members:
+            remember(chat.id, u)
+    if msg.left_chat_member:
+        forget(chat.id, msg.left_chat_member.id)
+    if msg.reply_to_message and msg.reply_to_message.from_user:
+        remember(chat.id, msg.reply_to_message.from_user)
+
+    # 2) Ищем команду
+    if not msg.text or user is None or user.is_bot:
+        return
+    cmd = COMMANDS.get(normalize(msg.text))
+    if cmd is None:
+        return
+
+    log.info("Команда '%s' от пользователя %s", cmd, user.id)
+
+    # 3) Кулдаун
+    left = cooldown_left(cmd, user.id)
+    if left > 0:
+        await say(update, f"⏳ Подожди ещё {left} сек. перед повтором этой команды.")
+        return
+
+    me = mention_user(user)
+
+    # --- Моггнуть ---
+    if cmd == "mogg":
+        replied = msg.reply_to_message
+        if replied is None or replied.from_user is None:
+            await say(
+                update,
+                "Напиши «Моггнуть» <b>в ответ на сообщение</b> другого участника.",
+            )
+            return
+        target = replied.from_user
+        if target.is_bot:
+            await say(update, "Ботов моггнуть нельзя 🤖")
+            return
+        if target.id == user.id:
+            await say(update, "Себя моггнуть нельзя 🙂")
+            return
+        start_cooldown(cmd, user.id)
+        await say(update, f"🤫 | {me} моггнул {mention_user(target)}")
+        return
+
+    # --- Кого я моггаю / Кто меня моггает ---
+    pool = candidates(chat.id, [user.id, context.bot.id])
+    if not pool:
+        await say(
+            update,
+            "Пока я знаю слишком мало участников этой группы 😕\n"
+            "Пусть остальные напишут хотя бы по одному сообщению, "
+            "и я смогу их выбирать.",
+        )
+        return
+    other = mention_row(random.choice(pool))
+    start_cooldown(cmd, user.id)
+    if cmd == "whom":
+        await say(update, f"🤫 | {me} моггает {other}")
+    else:
+        await say(update, f"🤫 | {other} моггает {me}")
+
+
+async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "Привет! Я MOGG BOT 🤫\n\n"
+        "Добавь меня в группу и пиши там:\n"
+        "• Моггнуть (ответом на чьё-то сообщение)\n"
+        "• Кого я моггаю\n"
+        "• Кто меня моггает\n\n"
+        "Проверка, что я жив: /ping"
+    )
+
+
+async def cmd_ping(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    log.info("/ping от %s в чате %s", update.effective_user.id, update.effective_chat.id)
+    await update.effective_message.reply_text("pong 🏓 Бот работает.")
+
+
+async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if chat.type == "private":
+        await update.effective_message.reply_text("Эта команда работает в группе.")
+        return
+    await update.effective_message.reply_text(
+        f"Участников в моей базе для этой группы: {count_members(chat.id)}"
+    )
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
+    err = context.error
+    if isinstance(err, Conflict):
+        log.error(
+            "КОНФЛИКТ: этим же токеном бота уже пользуется другой запущенный "
+            "экземпляр (другой хостинг, ваш компьютер или второй воркер). "
+            "Остановите все остальные копии бота."
+        )
+    elif isinstance(err, NetworkError):
+        log.warning("Проблема с сетью (бот попробует снова сам): %s", err)
+    else:
+        log.error("Ошибка в боте: %r", err, exc_info=err)
+
+
+# ------------------------------------------------------ запуск и проверки --
+async def heartbeat():
+    while True:
+        await asyncio.sleep(600)
+        log.info("Бот жив, polling работает.")
+
+
+async def post_init(app: Application):
+    me = await app.bot.get_me()
+    log.info("Подключение к Telegram успешно: @%s (id %s)", me.username, me.id)
+
+    # Если раньше был включён webhook, polling не получит сообщения.
+    info = await app.bot.get_webhook_info()
+    if info.url:
+        log.warning("Был найден webhook (%s) — удаляю его.", info.url)
+    await app.bot.delete_webhook(drop_pending_updates=True)
+
+    if me.can_read_all_group_messages:
+        log.info("Privacy Mode ВЫКЛЮЧЕН — бот видит все сообщения в группах. Отлично.")
+    else:
+        log.warning(
+            "Privacy Mode ВКЛЮЧЁН — бот НЕ видит обычные сообщения в группах! "
+            "Откройте @BotFather -> /mybots -> ваш бот -> Bot Settings -> "
+            "Group Privacy -> Turn off. Потом удалите бота из группы и добавьте снова."
+        )
+
+    app.bot_data["heartbeat"] = asyncio.create_task(heartbeat())
+    log.info("MOGG BOT запущен и ждёт сообщений.")
+
+
+def main() -> None:
+    token = os.environ.get("BOT_TOKEN", "").strip()
+    if not token:
+        log.error(
+            "Переменная BOT_TOKEN не найдена или пустая! "
+            "Добавьте её в настройках проекта на EthioDeploy."
+        )
+        sys.exit(1)
+
+    db_init()
+
+    app = Application.builder().token(token).post_init(post_init).build()
+
+    app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("ping", cmd_ping))
+    app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(
+        MessageHandler(
+            filters.ChatType.GROUPS & ~filters.COMMAND,
+            on_group_message,
+        )
+    )
+    app.add_error_handler(on_error)
+
+    log.info("Запускаю polling...")
+    try:
+        app.run_polling(
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=True,
+        )
+    except InvalidToken:
+        log.error(
+            "Telegram не принял BOT_TOKEN (неверный токен). "
+            "Проверьте переменную BOT_TOKEN: без пробелов и кавычек."
+        )
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
