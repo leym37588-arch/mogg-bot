@@ -2,12 +2,18 @@
 MOGG BOT — Telegram-бот для групп.
 
 Команды (писать обычным сообщением в группе):
-  Моггнуть          — ответом на сообщение другого участника
-  Кого я моггаю     — бот выберет случайного участника
-  Кто меня моггает  — бот выберет случайного участника
-  Луксмаксить       — набрать ауру и прокачать уровень (раз в 2 часа)
+  Моггнуть / Кого я моггаю / Кто меня моггает
+  Луксмаксить            — набрать ауру и прокачать уровень (раз в 2 часа)
+  Мой лукс               — свой уровень и место в топе
+  Топ луксмаксеры        — рейтинг группы
+  Дуэль                  — ответом на сообщение, лукс-битва
+  Чад дня                — кто сегодня чад
+  Шанс <текст>           — вероятность чего-либо
+  @username Оценка       — случайная оценка от 0 до 10 (или ответом: Оценка)
+  Обнять / Похвалить / Пожать руку — ответом на сообщение
+  Команды                — список всех команд
 
-Служебные команды: /start, /ping, /stats
+Служебные: /start, /ping, /stats
 """
 
 import asyncio
@@ -22,6 +28,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 
 from telegram import Update, User
 from telegram.constants import ParseMode
@@ -48,6 +55,9 @@ log = logging.getLogger("mogg-bot")
 
 # ----------------------------------------------------------- настройки ----
 COOLDOWN_SECONDS = 20
+
+# Сдвиг от UTC (в часах) для «Чад дня»: день меняется в полночь по этому времени.
+TZ_OFFSET_HOURS = int(os.environ.get("TZ_OFFSET_HOURS", "2"))
 
 # --- Луксмаксить ---
 LUX_COOLDOWN_SECONDS = 2 * 60 * 60   # раз в 2 часа
@@ -286,6 +296,45 @@ def lux_try(chat_id: int, user_id: int):
     return ("ok", gained, points, new_points)
 
 
+def lux_get(chat_id: int, user_id: int):
+    """(очки, время_последнего_луксмакса) или None, если ещё не качался."""
+    row = db_run(
+        "SELECT points, last_ts FROM luxmax WHERE chat_id = ? AND user_id = ?",
+        (chat_id, user_id),
+        "one",
+    )
+    return (int(row[0]), int(row[1])) if row else None
+
+
+def lux_top(chat_id: int, limit: int):
+    return db_run(
+        """
+        SELECT l.user_id, l.points, m.username, m.first_name
+        FROM luxmax l
+        LEFT JOIN members m ON m.chat_id = l.chat_id AND m.user_id = l.user_id
+        WHERE l.chat_id = ?
+        ORDER BY l.points DESC, l.user_id
+        LIMIT ?
+        """,
+        (chat_id, limit),
+        "all",
+    )
+
+
+def lux_count(chat_id: int) -> int:
+    return int(db_run("SELECT COUNT(*) FROM luxmax WHERE chat_id = ?", (chat_id,), "one")[0])
+
+
+def lux_rank(chat_id: int, points: int) -> int:
+    """Место в топе (1 = лучший)."""
+    higher = db_run(
+        "SELECT COUNT(*) FROM luxmax WHERE chat_id = ? AND points > ?",
+        (chat_id, points),
+        "one",
+    )[0]
+    return int(higher) + 1
+
+
 def level_of(points: int) -> int:
     return min(points // LUX_POINTS_PER_LEVEL, len(LEVELS) - 1)
 
@@ -341,7 +390,72 @@ COMMANDS = {
     "кого я моггаю": "whom",
     "кто меня моггает": "who",
     "луксмаксить": "lux",
+    "топ луксмаксеры": "top",
+    "топ луксмаксеров": "top",
+    "мой лукс": "mine",
+    "дуэль": "duel",
+    "чад дня": "chad",
+    "команды": "help",
+    "оценка": "rate",
 }
+
+# Действия «ответом на сообщение»: фраза -> (смайл, глагол)
+ACTIONS = {
+    "обнять": ("🤗", "обнял"),
+    "похвалить": ("👏", "похвалил"),
+    "пожать руку": ("🤝", "пожал руку"),
+}
+for _phrase in ACTIONS:
+    COMMANDS[_phrase] = "act:" + _phrase
+
+# «@username Оценка» и «Оценка @username» (регистр не важен)
+RATE_RE_1 = re.compile(r"^\s*@([A-Za-z0-9_]{3,32})\s+оценк[аиуе]\s*[!?.…]*\s*$", re.IGNORECASE)
+RATE_RE_2 = re.compile(r"^\s*оценк[аиуе]\s+@([A-Za-z0-9_]{3,32})\s*[!?.…]*\s*$", re.IGNORECASE)
+
+# Подписи к оценкам 0..10 (одна выбирается случайно)
+RATE_COMMENTS = {
+    0: ["аура не обнаружена, ты в режиме невидимки 👻",
+        "сканер завис и попросил перерыв 💀"],
+    1: ["сходи в душ и возвращайся, разговор не окончен 🚿",
+        "выйди из подвала, там свежий воздух 🌤"],
+    2: ["сходи помойся 🛁",
+        "ты как понедельник утром — никто не рад 😴"],
+    3: ["есть куда расти: начни с зарядки и улыбки 💪",
+        "потенциал есть, но он спит 😪"],
+    4: ["ну такое, как бесплатный вайфай в метро 📶",
+        "почти норм, но чего-то не хватает 🤔"],
+    5: ["ровно посередине, ни рыба ни мясо 🐟",
+        "золотая середина, можно жить 🙂"],
+    6: ["норм, можно показывать людям 👍",
+        "уже неплохо, держи планку 😌"],
+    7: ["уже интересно, фонарик включать не надо 😎",
+        "приятная аура, так держать ✨"],
+    8: ["солидно, люди оборачиваются 🔥",
+        "вот это уже уровень, респект 💪"],
+    9: ["почти легенда, до идеала один шаг ✨",
+        "аура светится, бот щурится 😳"],
+    10: ["идеал! бот встал и аплодирует 👏👑",
+         "абсолютный максимум, легенда чата 👑"],
+}
+
+HELP_TEXT = (
+    "🤫 <b>MOGG BOT — команды</b>\n\n"
+    "<b>Моггание</b>\n"
+    "• Моггнуть — ответом на сообщение\n"
+    "• Кого я моггаю\n"
+    "• Кто меня моггает\n\n"
+    "<b>Лукс</b>\n"
+    "• Луксмаксить — набрать ауру (раз в 2 часа)\n"
+    "• Мой лукс — твой уровень и место в топе\n"
+    "• Топ луксмаксеры — рейтинг группы\n"
+    "• Дуэль — ответом на сообщение, лукс-битва\n\n"
+    "<b>Прочее</b>\n"
+    "• Чад дня — кто сегодня чад\n"
+    "• @username Оценка — оценка от 0 до 10 (или ответом: Оценка)\n"
+    "• Шанс что завтра будет дождь — вероятность чего угодно\n"
+    "• Обнять / Похвалить / Пожать руку — ответом на сообщение\n"
+    "• Команды — этот список"
+)
 
 _last_use: dict[tuple[str, int], float] = {}
 
@@ -367,35 +481,22 @@ async def say(update: Update, text: str) -> None:
 
 
 # ------------------------------------------------------------ обработчики --
-async def handle_lux(update: Update, chat, user) -> None:
-    result = lux_try(chat.id, user.id)
-    if result[0] == "wait":
-        await say(
-            update,
-            f"⏳ Луксмаксить можно раз в 2 часа. Подожди ещё {format_wait(result[1])}.",
-        )
-        return
+def display_name(user_id: int, username: str | None, first_name: str | None) -> str:
+    """Имя без @ (чтобы списки не пинговали всех подряд)."""
+    return html.escape(first_name or username or str(user_id))
 
-    _, gained, before, after = result
-    old_level = level_of(before)
-    level = level_of(after)
-    name = LEVELS[level]
 
+def progress_text(points: int) -> str:
+    level = level_of(points)
+    name = html.escape(LEVELS[level])
     if level == len(LEVELS) - 1:
-        progress = f"Сейчас ты {html.escape(name)} — это максимальный уровень 👑 (всего ауры: {after})."
-    else:
-        need = (level + 1) * LUX_POINTS_PER_LEVEL - after
-        progress = (
-            f"Сейчас ты {html.escape(name)}, "
-            f"до {html.escape(LEVELS[level + 1])} осталось {need} ауры."
-        )
+        return f"Сейчас ты {name} — это максимальный уровень 👑 (всего ауры: {points})."
+    need = (level + 1) * LUX_POINTS_PER_LEVEL - points
+    return f"Сейчас ты {name}, до {html.escape(LEVELS[level + 1])} осталось {need} ауры."
 
-    text = f"И так луксмаксер, ты получил +{gained} ауры! {progress}"
-    if level > old_level:
-        text += f"\n🎉 Новый уровень: {html.escape(name)}!"
 
-    log.info("Луксмаксить: %s +%s, всего %s, уровень %s", user.id, gained, after, name)
-
+async def send_level(update: Update, level: int, text: str) -> None:
+    """Картинка уровня с подписью; если картинки нет — просто текст."""
     path = level_photo_path(level)
     if path:
         try:
@@ -407,8 +508,222 @@ async def handle_lux(update: Update, chat, user) -> None:
         except Exception as e:  # если картинка не отправилась — шлём хотя бы текст
             log.warning("Не удалось отправить картинку %s: %r", path, e)
     else:
-        log.warning("Нет картинки для уровня %s (level_%02d.jpg)", name, level + 1)
+        log.warning("Нет картинки для уровня %s (level_%02d.jpg)", LEVELS[level], level + 1)
     await say(update, text)
+
+
+async def handle_lux(update: Update, chat, user) -> None:
+    result = lux_try(chat.id, user.id)
+    if result[0] == "wait":
+        await say(
+            update,
+            f"⏳ Луксмаксить можно раз в 2 часа. Подожди ещё {format_wait(result[1])}.",
+        )
+        return
+
+    _, gained, before, after = result
+    level = level_of(after)
+    text = f"И так луксмаксер, ты получил +{gained} ауры! {progress_text(after)}"
+    if level > level_of(before):
+        text += f"\n🎉 Новый уровень: {html.escape(LEVELS[level])}!"
+
+    log.info("Луксмаксить: %s +%s, всего %s, уровень %s", user.id, gained, after, LEVELS[level])
+    await send_level(update, level, text)
+
+
+async def reply_target(update: Update, user, title: str):
+    """Чьё сообщение процитировано. Если нельзя — объясняем и возвращаем None."""
+    replied = update.effective_message.reply_to_message
+    if replied is None or replied.from_user is None:
+        await say(
+            update,
+            f"Напиши «{html.escape(title)}» <b>в ответ на сообщение</b> другого участника.",
+        )
+        return None
+    target = replied.from_user
+    if target.is_bot:
+        await say(update, "На ботов это не работает 🤖")
+        return None
+    if target.id == user.id:
+        await say(update, "На себя нельзя 🙂")
+        return None
+    return target
+
+
+async def reply_action(update: Update, user, title: str, emoji: str, verb: str) -> bool:
+    target = await reply_target(update, user, title)
+    if target is None:
+        return False
+    await say(update, f"{emoji} | {mention_user(user)} {verb} {mention_user(target)}")
+    return True
+
+
+async def cmd_mine(update: Update, chat, user) -> bool:
+    row = lux_get(chat.id, user.id)
+    if row is None:
+        await say(update, "Ты ещё не луксмаксил 🙂 Напиши «Луксмаксить», чтобы начать.")
+        return False
+    points, last_ts = row
+    level = level_of(points)
+    left = LUX_COOLDOWN_SECONDS - (int(time.time()) - last_ts)
+    again = (
+        f"Луксмаксить снова можно через {format_wait(left)} ⏳"
+        if left > 0
+        else "Луксмаксить можно прямо сейчас ✅"
+    )
+    text = (
+        f"📊 {display_name(user.id, user.username, user.first_name)}, твоя стата:\n"
+        f"Уровень: {html.escape(LEVELS[level])}\n"
+        f"Аура: {points}\n"
+        f"{progress_text(points)}\n"
+        f"Место в топе: {lux_rank(chat.id, points)} из {lux_count(chat.id)}\n"
+        f"{again}"
+    )
+    await send_level(update, level, text)
+    return True
+
+
+async def cmd_top(update: Update, chat) -> bool:
+    rows = lux_top(chat.id, 20)
+    if not rows:
+        await say(update, "Пока никто не луксмаксил. Напиши «Луксмаксить» первым! 💪")
+        return False
+    total = lux_count(chat.id)
+    medals = ["🥇", "🥈", "🥉"]
+    lines = ["🏆 <b>Топ луксмаксеров</b>", ""]
+    for i, (uid, points, username, first_name) in enumerate(rows):
+        mark = medals[i] if i < 3 else f"{i + 1}."
+        lines.append(
+            f"{mark} {display_name(uid, username, first_name)} — "
+            f"{html.escape(LEVELS[level_of(int(points))])} · {int(points)} ауры"
+        )
+    if total > len(rows):
+        lines.append(f"\nи ещё {total - len(rows)}…")
+    await say(update, "\n".join(lines))
+    return True
+
+
+async def cmd_duel(update: Update, chat, user) -> bool:
+    target = await reply_target(update, user, "Дуэль")
+    if target is None:
+        return False
+    pts_a = (lux_get(chat.id, user.id) or (0, 0))[0]
+    pts_b = (lux_get(chat.id, target.id) or (0, 0))[0]
+    lvl_a, lvl_b = level_of(pts_a), level_of(pts_b)
+    # бросок 1..100, плюс небольшой бонус за уровень
+    roll_a = random.randint(1, 100) + lvl_a * 5
+    roll_b = random.randint(1, 100) + lvl_b * 5
+    if roll_a == roll_b:
+        winner = random.choice([user, target])
+    else:
+        winner = user if roll_a > roll_b else target
+    await say(
+        update,
+        "⚔️ | <b>Лукс-дуэль!</b>\n"
+        f"{mention_user(user)} ({html.escape(LEVELS[lvl_a])}) vs "
+        f"{mention_user(target)} ({html.escape(LEVELS[lvl_b])})\n"
+        f"🎲 {roll_a} : {roll_b}\n"
+        f"🏆 Победил {mention_user(winner)}!",
+    )
+    return True
+
+
+async def cmd_chad(update: Update, context, chat) -> bool:
+    pool = candidates(chat.id, [context.bot.id])
+    if not pool:
+        await say(
+            update,
+            "Пока я знаю слишком мало участников этой группы 😕\n"
+            "Пусть напишут хотя бы по одному сообщению.",
+        )
+        return False
+    day = (datetime.now(timezone.utc) + timedelta(hours=TZ_OFFSET_HOURS)).strftime("%Y-%m-%d")
+    pool = sorted(pool, key=lambda r: r[0])
+    pick = random.Random(f"{chat.id}:{day}").choice(pool)  # один и тот же весь день
+    await say(update, f"👑 | Чад дня: {mention_row(pick)}")
+    return True
+
+
+async def cmd_chance(update: Update) -> bool:
+    parts = (update.effective_message.text or "").strip().split(None, 1)
+    text = parts[1].strip().rstrip("?!. ")[:150] if len(parts) > 1 else ""
+    if not text:
+        await say(update, "Напиши так: «Шанс что завтра будет дождь»")
+        return False
+    await say(update, f"🎲 | Шанс «{html.escape(text)}» — {random.randint(0, 100)}%")
+    return True
+
+
+async def cmd_rate(update: Update, context) -> bool:
+    msg = update.effective_message
+    text = msg.text or ""
+    m = RATE_RE_1.match(text) or RATE_RE_2.match(text)
+    if m:
+        username = m.group(1)
+        bot_name = (context.bot.username or "").lower()
+        if bot_name and username.lower() == bot_name:
+            await say(update, "Меня оценивать не надо — я и так 10/10 😎")
+            return True
+        target = "@" + username
+    else:
+        replied = msg.reply_to_message
+        if replied is None or replied.from_user is None:
+            await say(
+                update,
+                "Напиши «@username Оценка» или ответь словом «Оценка» на чьё-то сообщение.",
+            )
+            return False
+        if replied.from_user.is_bot:
+            await say(update, "Ботов не оцениваю 🤖")
+            return False
+        target = mention_user(replied.from_user)
+    score = random.randint(0, 10)
+    comment = random.choice(RATE_COMMENTS[score])
+    await say(update, f"{target}, я оцениваю тебя на {score}/10 — {comment}")
+    return True
+
+
+async def run_command(cmd: str, update: Update, context, chat, user) -> bool:
+    """Выполняет команду. True — команда сработала (запускаем кулдаун)."""
+    if cmd == "mogg":
+        return await reply_action(update, user, "Моггнуть", "🤫", "моггнул")
+    if cmd.startswith("act:"):
+        phrase = cmd[4:]
+        emoji, verb = ACTIONS[phrase]
+        return await reply_action(update, user, phrase.capitalize(), emoji, verb)
+    if cmd in ("whom", "who"):
+        pool = candidates(chat.id, [user.id, context.bot.id])
+        if not pool:
+            await say(
+                update,
+                "Пока я знаю слишком мало участников этой группы 😕\n"
+                "Пусть остальные напишут хотя бы по одному сообщению, "
+                "и я смогу их выбирать.",
+            )
+            return False
+        me = mention_user(user)
+        other = mention_row(random.choice(pool))
+        if cmd == "whom":
+            await say(update, f"🤫 | {me} моггает {other}")
+        else:
+            await say(update, f"🤫 | {other} моггает {me}")
+        return True
+    if cmd == "top":
+        return await cmd_top(update, chat)
+    if cmd == "mine":
+        return await cmd_mine(update, chat, user)
+    if cmd == "duel":
+        return await cmd_duel(update, chat, user)
+    if cmd == "chad":
+        return await cmd_chad(update, context, chat)
+    if cmd == "chance":
+        return await cmd_chance(update)
+    if cmd == "rate":
+        return await cmd_rate(update, context)
+    if cmd == "help":
+        await say(update, HELP_TEXT)
+        return True
+    return False
 
 
 async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -440,7 +755,12 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # 2) Ищем команду
     if not msg.text or user is None or user.is_bot:
         return
-    cmd = COMMANDS.get(normalize(msg.text))
+    norm = normalize(msg.text)
+    cmd = COMMANDS.get(norm)
+    if cmd is None and norm.startswith("шанс "):
+        cmd = "chance"
+    if cmd is None and (RATE_RE_1.match(msg.text) or RATE_RE_2.match(msg.text)):
+        cmd = "rate"
     if cmd is None:
         return
 
@@ -451,61 +771,20 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await handle_lux(update, chat, user)
         return
 
-    # 3) Кулдаун
+    # 3) Кулдаун (20 сек. на каждую команду для каждого пользователя)
     left = cooldown_left(cmd, user.id)
     if left > 0:
         await say(update, f"⏳ Подожди ещё {left} сек. перед повтором этой команды.")
         return
 
-    me = mention_user(user)
-
-    # --- Моггнуть ---
-    if cmd == "mogg":
-        replied = msg.reply_to_message
-        if replied is None or replied.from_user is None:
-            await say(
-                update,
-                "Напиши «Моггнуть» <b>в ответ на сообщение</b> другого участника.",
-            )
-            return
-        target = replied.from_user
-        if target.is_bot:
-            await say(update, "Ботов моггнуть нельзя 🤖")
-            return
-        if target.id == user.id:
-            await say(update, "Себя моггнуть нельзя 🙂")
-            return
+    if await run_command(cmd, update, context, chat, user):
         start_cooldown(cmd, user.id)
-        await say(update, f"🤫 | {me} моггнул {mention_user(target)}")
-        return
-
-    # --- Кого я моггаю / Кто меня моггает ---
-    pool = candidates(chat.id, [user.id, context.bot.id])
-    if not pool:
-        await say(
-            update,
-            "Пока я знаю слишком мало участников этой группы 😕\n"
-            "Пусть остальные напишут хотя бы по одному сообщению, "
-            "и я смогу их выбирать.",
-        )
-        return
-    other = mention_row(random.choice(pool))
-    start_cooldown(cmd, user.id)
-    if cmd == "whom":
-        await say(update, f"🤫 | {me} моггает {other}")
-    else:
-        await say(update, f"🤫 | {other} моггает {me}")
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
-        "Привет! Я MOGG BOT 🤫\n\n"
-        "Добавь меня в группу и пиши там:\n"
-        "• Моггнуть (ответом на чьё-то сообщение)\n"
-        "• Кого я моггаю\n"
-        "• Кто меня моггает\n"
-        "• Луксмаксить (раз в 2 часа)\n\n"
-        "Проверка, что я жив: /ping"
+        "Привет! Я MOGG BOT 🤫\nДобавь меня в группу и пиши там «Команды».\n\n" + HELP_TEXT,
+        parse_mode=ParseMode.HTML,
     )
 
 
