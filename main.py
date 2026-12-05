@@ -17,6 +17,7 @@ MOGG BOT — Telegram-бот для групп.
 
 import asyncio
 import html
+import io
 import logging
 import os
 import random
@@ -77,9 +78,24 @@ REWARD_QUIZ = 100
 REWARD_NUMBER = 150
 REWARD_PHONE = 30          # каждому участнику «Испорченного телефона»
 
+REWARD_HANG = 120
+REWARD_ANAGRAM = 100
+REWARD_REACT = 80
+REWARD_BATTLE_WIN = 150
+REWARD_BATTLE_TIE = 50
+
 # Сколько секунд даётся на игру
-GAME_SECONDS = {"fast": 45, "captcha": 45, "emoji": 60, "quiz": 45, "number": 90}
-PHONE_STEP_SECONDS = 120   # на каждый шаг «Испорченного телефона»
+GAME_SECONDS = {
+    "fast": 45, "captcha": 45, "emoji": 60, "quiz": 45, "number": 90,
+    "hang": 180, "anagram": 60,
+}
+PHONE_STEP_SECONDS = 120   # на каждый шаг «Испорченного телефона» (в личке)
+PHONE_JOIN_SECONDS = 90    # сколько идёт набор игроков
+PHONE_MIN, PHONE_MAX = 3, 6
+BATTLE_INVITE_SECONDS = 60   # время на ответ на приглашение в муз-баттл
+BATTLE_SETUP_SECONDS = 180   # время на то, чтобы загадать песню (в личке)
+BATTLE_GUESS_SECONDS = 90    # время на угадывание
+BATTLE_ATTEMPTS = 3
 
 # Магазин титулов (ключ, название, цена в MOGG)
 TITLES = {
@@ -97,6 +113,28 @@ LEVELS = [
     "ltn", "mtn", "htn", "htn+", "chad", "chad light",
     "true adam", "Absolute beauty of Adam",
 ]
+
+# Особые пользователи: оценка всегда 10/10, а уровень ауры не ниже указанного
+VIP_USERS = {
+    "fafklaf": len(LEVELS) - 1,      # максимальный уровень
+    "zxc_yatoro": LEVELS.index("chad"),  # уровень «chad»
+}
+
+CHAD_PENALTY = 100  # сколько ауры теряет тот, кто пытается моггнуть чада дня
+
+# Платные команды: ключ -> (название, цена в MOGG, фразы-команды)
+PAID_COMMANDS = {
+    "punch": ("👊 Дать на ротан / на клыка", 3000, ("дать на ротан", "дать на клыка")),
+    "slap": ("🖐 Дать леща", 1500, ("дать леща",)),
+    "toss": ("🤹 Подбросить в воздух", 1000, ("подбросить",)),
+    "dance": ("💃 Станцевать", 800, ("станцевать",)),
+}
+LOCKED = {phrase: key for key, (_n, _p, phrases) in PAID_COMMANDS.items() for phrase in phrases}
+
+NICK_JOKE_TEXT = (
+    "Ну как я понял блять они меня блять подписали блять блять блять..."
+    "Сами не могут за себя заставиться."
+)
 
 
 def _default_db_path() -> str:
@@ -276,6 +314,24 @@ def db_init() -> None:
             )
             """
         )
+        _exec(
+            """
+            CREATE TABLE IF NOT EXISTS unlocks (
+                user_id BIGINT NOT NULL,
+                key     TEXT NOT NULL,
+                PRIMARY KEY (user_id, key)
+            )
+            """
+        )
+        _exec(
+            """
+            CREATE TABLE IF NOT EXISTS chad_day (
+                chat_id BIGINT PRIMARY KEY,
+                day     TEXT NOT NULL,
+                user_id BIGINT NOT NULL
+            )
+            """
+        )
     log.info("База данных готова.")
 
 
@@ -308,6 +364,16 @@ def get_member(chat_id: int, user_id: int):
         "SELECT user_id, username, first_name FROM members "
         "WHERE chat_id = ? AND user_id = ?",
         (chat_id, user_id),
+        "one",
+    )
+
+
+def find_member(chat_id: int, username: str):
+    """Участник группы по @username (регистр не важен) или None."""
+    return db_run(
+        "SELECT user_id, username, first_name FROM members "
+        "WHERE chat_id = ? AND lower(username) = lower(?)",
+        (chat_id, username),
         "one",
     )
 
@@ -495,6 +561,91 @@ def daily_try(chat_id: int, user_id: int):
     return ("ok", gained, before, after)
 
 
+def unlock_has(user_id: int, key: str) -> bool:
+    return db_run("SELECT 1 FROM unlocks WHERE user_id = ? AND key = ?", (user_id, key), "one") is not None
+
+
+def unlock_add(user_id: int, key: str) -> None:
+    db_run(
+        "INSERT INTO unlocks (user_id, key) VALUES (?, ?) ON CONFLICT(user_id, key) DO NOTHING",
+        (user_id, key),
+    )
+
+
+def lux_add(chat_id: int, user_id: int, delta: int):
+    """Добавить (или отнять) ауру, не уходя ниже нуля. Возвращает (было, стало)."""
+    with _db_lock:
+        row = _exec(
+            "SELECT points FROM luxmax WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+            "one",
+        )
+        before = int(row[0]) if row else 0
+        after = max(0, before + delta)
+        _exec(
+            """
+            INSERT INTO luxmax (chat_id, user_id, points, last_ts) VALUES (?, ?, ?, 0)
+            ON CONFLICT(chat_id, user_id) DO UPDATE SET points = excluded.points
+            """,
+            (chat_id, user_id, after),
+        )
+    return before, after
+
+
+def lux_floor(chat_id: int, user_id: int, floor: int) -> None:
+    """Поднять ауру до минимума floor (если она ниже)."""
+    with _db_lock:
+        row = _exec(
+            "SELECT points FROM luxmax WHERE chat_id = ? AND user_id = ?",
+            (chat_id, user_id),
+            "one",
+        )
+        if row is None:
+            _exec(
+                "INSERT INTO luxmax (chat_id, user_id, points, last_ts) VALUES (?, ?, ?, 0)",
+                (chat_id, user_id, floor),
+            )
+        elif int(row[0]) < floor:
+            _exec(
+                "UPDATE luxmax SET points = ? WHERE chat_id = ? AND user_id = ?",
+                (floor, chat_id, user_id),
+            )
+
+
+def ensure_vip(chat_id: int, user) -> None:
+    """Особым пользователям держим уровень ауры не ниже заданного."""
+    name = getattr(user, "username", None)
+    if user is None or getattr(user, "is_bot", False) or not name:
+        return
+    level = VIP_USERS.get(name.lower())
+    if level is not None:
+        lux_floor(chat_id, user.id, level * LUX_POINTS_PER_LEVEL)
+
+
+def today_str() -> str:
+    return (datetime.now(timezone.utc) + timedelta(hours=TZ_OFFSET_HOURS)).strftime("%Y-%m-%d")
+
+
+def chad_today_id(chat_id: int, bot_id: int):
+    """Чад дня в этой группе (выбирается один раз за день и запоминается). None, если некого."""
+    day = today_str()
+    row = db_run("SELECT day, user_id FROM chad_day WHERE chat_id = ?", (chat_id,), "one")
+    if row and row[0] == day and get_member(chat_id, int(row[1])) is not None:
+        return int(row[1])
+    pool = sorted(candidates(chat_id, [bot_id]), key=lambda r: r[0])
+    if not pool:
+        return None
+    pick = random.Random(f"{chat_id}:{day}").choice(pool)
+    db_run(
+        """
+        INSERT INTO chad_day (chat_id, day, user_id) VALUES (?, ?, ?)
+        ON CONFLICT(chat_id) DO UPDATE SET day = excluded.day, user_id = excluded.user_id
+        """,
+        (chat_id, day, pick[0]),
+    )
+    return int(pick[0])
+
+
 def lux_get(chat_id: int, user_id: int):
     """(очки, время_последнего_луксмакса) или None, если ещё не качался."""
     row = db_run(
@@ -600,6 +751,12 @@ COMMANDS = {
     "оценка": "rate",
     "кто быстрее": "quiz",
     "испорченный телефон": "phone",
+    "муз баттл": "mbattle",
+    "музыкальный баттл": "mbattle",
+    "музбаттл": "mbattle",
+    "виселица": "hang",
+    "анаграмма": "anagram",
+    "быстрый стрелок": "react",
     "стоп игра": "stopgame",
     "баланс": "balance",
     "мой баланс": "balance",
@@ -614,12 +771,20 @@ SLASH_COMMANDS = {
     "эмодзи": "emoji", "emoji": "emoji",
     "quiz": "quiz", "викторина": "quiz",
     "phone": "phone", "телефон": "phone",
+    "mb": "mbattle", "баттл": "mbattle", "музбаттл": "mbattle",
+    "hang": "hang", "виселица": "hang",
+    "anagram": "anagram", "анаграмма": "anagram",
+    "react": "react", "реакция": "react", "стрелок": "react",
     "daily": "daily", "аура": "daily",
     "balance": "balance", "баланс": "balance",
     "lux": "lux", "top": "top", "mine": "mine", "duel": "duel",
     "help": "help", "команды": "help",
     "stopgame": "stopgame",
 }
+
+# «@username Муз баттл» / «Муз баттл @username»
+MB_RE_1 = re.compile(r"^\s*@([A-Za-z0-9_]{3,32})\s+(?:муз|музыкальный)\s*баттл\s*[!?.]*\s*$", re.IGNORECASE)
+MB_RE_2 = re.compile(r"^\s*(?:муз|музыкальный)\s*баттл\s+@([A-Za-z0-9_]{3,32})\s*[!?.]*\s*$", re.IGNORECASE)
 
 # Фразы, после которых идёт ещё текст
 PREFIX_COMMANDS = (("шанс ", "chance"), ("кто быстрее ", "quiz"))
@@ -648,6 +813,16 @@ ACTIONS = {
     "помахать": ("👋", "{a} помахал {b}"),
     "подмигнуть": ("😉", "{a} подмигнул {b}"),
     "спасти": ("🦸", "{a} спас {b}"),
+    # платные (открываются в магазине команд в личке)
+    "дать на ротан": ("👊", "{a} дал {b} на ротан"),
+    "дать на клыка": ("👊", "{a} дал {b} на клыка"),
+    "дать леща": ("🖐", "{a} дал {b} леща"),
+    "подбросить": ("🤹", "{a} подбросил {b} в воздух"),
+    "станцевать": ("💃", "{a} станцевал с {b}"),
+    # бесплатная
+    "трогаца": ("👉", "{a} потрогал {b}: тык-тык"),
+    "трогаться": ("👉", "{a} потрогал {b}: тык-тык"),
+    "потрогать": ("👉", "{a} потрогал {b}: тык-тык"),
 }
 for _phrase in ACTIONS:
     COMMANDS[_phrase] = "act:" + _phrase
@@ -683,7 +858,14 @@ RATE_COMMENTS = {
 }
 
 def build_help() -> str:
-    rp = ", ".join(p.capitalize() for p in ACTIONS)
+    hide = {"трогаться", "потрогать", "дать на клыка"}
+    names = []
+    for phrase in ACTIONS:
+        if phrase in hide:
+            continue
+        label = "Дать на ротан / на клыка" if phrase == "дать на ротан" else phrase.capitalize()
+        names.append(label + (" 🔒" if phrase in LOCKED else ""))
+    rp = ", ".join(names)
     return (
         "🤫 <b>MOGG BOT — команды</b>\n\n"
         "<b>Моггание</b>\n"
@@ -702,7 +884,9 @@ def build_help() -> str:
         "• /капча — повтори код без ошибок\n"
         "• /число — угадай число за 90 секунд\n"
         "• /эмодзи — угадай по трём эмодзи\n"
-        "• Испорченный телефон — игра цепочкой\n"
+        "• Муз баттл — ответом на сообщение: угадай песню по строчке\n"
+        "• Испорченный телефон — фразы приходят в личку\n"
+        "• /виселица, /анаграмма, Быстрый стрелок\n"
         "• Стоп игра — остановить свою игру\n"
         "• Баланс — твои MOGG\n\n"
         "<b>Прочее</b>\n"
@@ -710,8 +894,9 @@ def build_help() -> str:
         "• @username Оценка — оценка от 0 до 10 (или ответом: Оценка)\n"
         "• Шанс что завтра будет дождь — вероятность чего угодно\n\n"
         "<b>РП (ответом на сообщение)</b>\n"
-        f"{rp}\n\n"
-        "🛒 Титулы за MOGG покупаются у меня в личке: напиши мне /start"
+        f"{rp}\n"
+        "🔒 — платные, открываются навсегда за MOGG\n\n"
+        "🛒 Титулы и платные команды покупаются у меня в личке: напиши мне /start"
     )
 
 
@@ -911,18 +1096,41 @@ async def cmd_duel(update: Update, chat, user) -> bool:
 
 
 async def cmd_chad(update: Update, context, chat) -> bool:
-    pool = candidates(chat.id, [context.bot.id])
-    if not pool:
+    cid = chad_today_id(chat.id, context.bot.id)
+    row = get_member(chat.id, cid) if cid is not None else None
+    if row is None:
         await say(
             update,
             "Пока я знаю слишком мало участников этой группы 😕\n"
             "Пусть напишут хотя бы по одному сообщению.",
         )
         return False
-    day = (datetime.now(timezone.utc) + timedelta(hours=TZ_OFFSET_HOURS)).strftime("%Y-%m-%d")
-    pool = sorted(pool, key=lambda r: r[0])
-    pick = random.Random(f"{chat.id}:{day}").choice(pool)  # один и тот же весь день
-    await say(update, f"👑 | Чад дня: {mention_row(pick)}")
+    await say(
+        update,
+        f"👑 | Чад дня: {mention_row(row)}\n"
+        "Сегодня его нельзя моггнуть, а оценка у него всегда 10/10.",
+    )
+    return True
+
+
+async def cmd_mogg(update: Update, context, chat, user) -> bool:
+    target = await reply_target(update, user, "Моггнуть")
+    if target is None:
+        return False
+    me = mention_user(user)
+    cid = chad_today_id(chat.id, context.bot.id)
+    if cid is not None and target.id == cid:
+        before, _after = lux_add(chat.id, user.id, -CHAD_PENALTY)
+        ensure_vip(chat.id, user)
+        now_points = (lux_get(chat.id, user.id) or (0, 0))[0]
+        lost = max(before - now_points, 0)
+        loss = f"−{lost} ауры (теперь {now_points})" if lost else "аура и так на нуле, отнимать нечего"
+        await say(
+            update,
+            f"🛡 | {me}, вы попытались моггнуть {mention_user(target)}, но он чад дня 👑\n{loss}.",
+        )
+        return True
+    await say(update, f"🤫 | {me} моггнул {mention_user(target)}")
     return True
 
 
@@ -959,14 +1167,18 @@ def text_mention_rate_target(msg):
 
 async def cmd_rate(update: Update, context) -> bool:
     msg = update.effective_message
+    chat = update.effective_chat
     text = msg.text or ""
     mentioned = text_mention_rate_target(msg)  # человек без username, выбранный из списка
     m = RATE_RE_1.match(text) or RATE_RE_2.match(text)
+    target_id = None
+    target_username = None
     if mentioned is not None:
         if mentioned.is_bot:
             await say(update, "Ботов не оцениваю 🤖")
             return False
         target = mention_user(mentioned)
+        target_id, target_username = mentioned.id, mentioned.username
     elif m:
         username = m.group(1)
         bot_name = (context.bot.username or "").lower()
@@ -974,6 +1186,10 @@ async def cmd_rate(update: Update, context) -> bool:
             await say(update, "Меня оценивать не надо — я и так 10/10 😎")
             return True
         target = "@" + username
+        target_username = username
+        row = find_member(chat.id, username)
+        if row:
+            target_id = row[0]
     else:
         replied = msg.reply_to_message
         if replied is None or replied.from_user is None:
@@ -986,9 +1202,18 @@ async def cmd_rate(update: Update, context) -> bool:
             await say(update, "Ботов не оцениваю 🤖")
             return False
         target = mention_user(replied.from_user)
-    score = random.randint(0, 10)
+        target_id, target_username = replied.from_user.id, replied.from_user.username
+
+    note = ""
+    if target_username and target_username.lower() in VIP_USERS:
+        score = 10
+    elif target_id is not None and target_id == chad_today_id(chat.id, context.bot.id):
+        score = 10
+        note = " Чад дня всегда 10/10 👑"
+    else:
+        score = random.randint(0, 10)
     comment = random.choice(RATE_COMMENTS[score])
-    await say(update, f"{target}, я оцениваю тебя на {score}/10 — {comment}")
+    await say(update, f"{target}, я оцениваю тебя на {score}/10 — {comment}{note}")
     return True
 
 
@@ -1012,33 +1237,76 @@ def contains_phrase(text: str, phrases) -> bool:
     return False
 
 
-def schedule_timeout(bot, chat_id: int, game: dict, seconds: int) -> None:
-    old = game.get("task")
-    if old:
-        old.cancel()
+GAMES_BY_ID: dict[int, dict] = {}   # id -> игра (для кнопок и сообщений в личку)
+DM_PENDING: dict[int, tuple] = {}   # user_id -> ("mb"/"ph", id игры): от кого ждём сообщение в личке
+_game_counter = [0]
+
+
+def next_game_id() -> int:
+    _game_counter[0] += 1
+    return _game_counter[0]
+
+
+def _drop_game(chat_id: int, game: dict) -> None:
+    """Убрать игру из реестров (таймер не трогаем)."""
+    if GAMES.get(chat_id) is game:
+        GAMES.pop(chat_id, None)
+    gid = game.get("id")
+    if gid is not None:
+        GAMES_BY_ID.pop(gid, None)
+        for uid in [u for u, v in DM_PENDING.items() if v[1] == gid]:
+            DM_PENDING.pop(uid, None)
+
+
+def _cancel_task(task) -> None:
+    if not task:
+        return
+    try:
+        current = asyncio.current_task()
+    except RuntimeError:
+        current = None
+    if task is not current:  # себя из самого таймера отменять нельзя
+        task.cancel()
+
+
+def schedule_timeout(bot, chat_id: int, game: dict, seconds: float, action=None) -> None:
+    """
+    Через `seconds` секунд: если задана `action` — выполняем её (async def action(bot, game)),
+    иначе просто завершаем игру и пишем game["timeout_text"].
+    """
+    _cancel_task(game.get("task"))
 
     async def runner():
         try:
             await asyncio.sleep(seconds)
         except asyncio.CancelledError:
             return
-        if GAMES.get(chat_id) is game:
-            GAMES.pop(chat_id, None)
-            text = game["timeout_text"]
-            if callable(text):
-                text = text(game)
+        if GAMES.get(chat_id) is not game:
+            return
+        if action is not None:
             try:
-                await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML)
-            except Exception as e:
-                log.warning("Не удалось отправить сообщение об окончании игры: %r", e)
+                await action(bot, game)
+            except Exception:
+                log.exception("Ошибка в таймере игры")
+            return
+        _drop_game(chat_id, game)
+        text = game["timeout_text"]
+        if callable(text):
+            text = text(game)
+        try:
+            await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML)
+        except Exception as e:
+            log.warning("Не удалось отправить сообщение об окончании игры: %r", e)
 
     game["task"] = asyncio.create_task(runner())
 
 
 def finish_game(chat_id: int) -> None:
-    game = GAMES.pop(chat_id, None)
-    if game and game.get("task"):
-        game["task"].cancel()
+    game = GAMES.get(chat_id)
+    if game is None:
+        return
+    _cancel_task(game.get("task"))
+    _drop_game(chat_id, game)
 
 
 async def busy_check(update: Update, chat) -> bool:
@@ -1052,12 +1320,17 @@ async def busy_check(update: Update, chat) -> bool:
     return False
 
 
-async def launch_game(update, context, chat, user, kind, intro, seconds, timeout_text, **data):
+async def launch_game(update, context, chat, user, kind, intro, seconds, timeout_text, photo=None, **data):
     game = {"kind": kind, "starter": user.id, "timeout_text": timeout_text, "task": None, **data}
     GAMES[chat.id] = game  # сначала регистрируем игру, потом отправляем сообщение
     schedule_timeout(context.bot, chat.id, game, seconds)
     try:
-        sent = await say(update, intro)
+        if photo is not None:
+            sent = await update.effective_message.reply_photo(
+                photo=photo, caption=intro, parse_mode=ParseMode.HTML
+            )
+        else:
+            sent = await say(update, intro)
         game["prompt_id"] = sent.message_id
     except Exception:
         finish_game(chat.id)
@@ -1236,18 +1509,88 @@ async def start_fast(update, context, chat, user) -> bool:
     return True
 
 
+# ---- Капча-картинка (текст на картинке скопировать нельзя)
+def render_captcha(code: str):
+    """Картинка с кодом (BytesIO) или None, если нет Pillow."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    except Exception as e:
+        log.warning("Pillow не установлен, капча будет текстом: %r", e)
+        return None
+    try:
+        W, H = 340, 110
+        bg = random.randint(232, 250)
+        img = Image.new("RGB", (W, H), (bg, bg, bg))
+        font = None
+        for path in (
+            "DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ):
+            try:
+                font = ImageFont.truetype(path, 46)
+                break
+            except Exception:
+                continue
+        if font is None:
+            font = ImageFont.load_default(size=46)  # Pillow 10.1+
+        d = ImageDraw.Draw(img)
+        for _ in range(6):  # линии под буквами
+            c = tuple(random.randint(120, 200) for _ in range(3))
+            d.line([(random.randint(0, W), random.randint(0, H)),
+                    (random.randint(0, W), random.randint(0, H))], fill=c, width=2)
+        step = (W - 60) / max(len(code), 1)
+        for i, ch in enumerate(code):
+            layer = Image.new("RGBA", (70, 90), (0, 0, 0, 0))
+            shade = random.randint(0, 90)
+            ImageDraw.Draw(layer).text((10, 14), ch, font=font, fill=(shade, shade, shade + 40, 255))
+            layer = layer.rotate(random.randint(-28, 28), resample=Image.BICUBIC)
+            img.paste(layer, (int(14 + i * step), random.randint(0, 8)), layer)
+        d = ImageDraw.Draw(img)
+        for _ in range(5):  # линии поверх букв
+            c = tuple(random.randint(60, 150) for _ in range(3))
+            d.line([(random.randint(0, W), random.randint(0, H)),
+                    (random.randint(0, W), random.randint(0, H))], fill=c, width=1)
+        for _ in range(250):
+            c = tuple(random.randint(0, 200) for _ in range(3))
+            d.point((random.randint(0, W - 1), random.randint(0, H - 1)), fill=c)
+        img = img.filter(ImageFilter.GaussianBlur(0.6))
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        buf.seek(0)
+        buf.name = "captcha.png"
+        return buf
+    except Exception as e:
+        log.warning("Не удалось нарисовать капчу: %r", e)
+        return None
+
+
 async def start_captcha(update, context, chat, user, arg) -> bool:
     if await busy_check(update, chat):
         return False
     code, label = make_captcha(arg)
     sec = GAME_SECONDS["captcha"]
+    photo = render_captcha(code)
+    if photo is not None:
+        intro = (
+            f"⌨️ <b>КЛАВИАТУРНЫЙ ХАОС!</b> Перепишите код с картинки ({label}).\n\n"
+            f"⏱ {sec} секунд."
+        )
+    else:
+        # запасной вариант без картинки: между символами невидимые знаки,
+        # при копировании они попадут в ответ и ответ не засчитается
+        shown = "\u200b".join(code)
+        intro = (
+            f"⌨️ <b>КЛАВИАТУРНЫЙ ХАОС!</b> Перепишите код вручную ({label}):\n\n"
+            f"<code>{shown}</code>\n\n⏱ {sec} секунд."
+        )
     await launch_game(
-        update, context, chat, user, "captcha",
-        f"⌨️ <b>КЛАВИАТУРНЫЙ ХАОС!</b> Повторите без ошибок ({label}):\n\n"
-        f"<code>{code}</code>\n\n⏱ {sec} секунд.",
-        sec,
+        update, context, chat, user, "captcha", intro, sec,
         f"⌛ Время вышло, никто не успел. Код был: <code>{code}</code>",
-        check=lambda t: t.strip() == code, reward=REWARD_CAPTCHA,
+        photo=photo,
+        check=lambda t: t.strip().replace(" ", "").lower() == code.lower(),
+        reward=REWARD_CAPTCHA,
     )
     return True
 
@@ -1298,80 +1641,665 @@ async def start_quiz(update, context, chat, user, arg) -> bool:
     return True
 
 
-# ---- «Испорченный телефон»
-PHONE_STEPS = ["write", "rewrite", "continue", "rewrite"]
+# ---- Нечёткое сравнение названий (для муз-баттла: допускаем опечатки)
+TRANSLIT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z",
+    "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p",
+    "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts", "ч": "ch",
+    "ш": "sh", "щ": "sch", "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+}
+
+
+def translit(text: str) -> str:
+    return "".join(TRANSLIT.get(c, c) for c in text)
+
+
+def lev(a: str, b: str) -> int:
+    """Расстояние Левенштейна (сколько правок нужно, чтобы из a получить b)."""
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def _allowed_typos(n: int) -> int:
+    if n <= 3:
+        return 0
+    if n <= 6:
+        return 1
+    if n <= 12:
+        return 2
+    return 3
+
+
+def _fuzzy_equal(guess: str, title: str) -> bool:
+    g, t = guess.replace(" ", ""), title.replace(" ", "")
+    if not t or not g:
+        return False
+    allowed = _allowed_typos(len(t))
+    if lev(g, t) <= allowed:
+        return True
+    # «хотел калифорния» ~ «hotel california», «шейп оф ю» ~ «shape of you»:
+    # если есть кириллица, сравниваем ещё и в транслите (с чуть большим запасом на ошибки)
+    if len(t) >= 5:
+        tg, tt = translit(g), translit(t)
+        if tg != g or tt != t:
+            return lev(tg, tt) <= allowed + 2
+    return False
+
+
+def title_matches(guess: str, title: str) -> bool:
+    """Похоже ли `guess` на название песни `title` (пара опечаток — не беда)."""
+    g_norm = normalize(guess)
+    if not g_norm:
+        return False
+    variants = {title, re.sub(r"[\(\[].*?[\)\]]", "", title)}  # и без скобок: «(feat. ...)»
+    for var in variants:
+        t_norm = normalize(var)
+        if not t_norm:
+            continue
+        if _fuzzy_equal(g_norm, t_norm):
+            return True
+        # название внутри фразы: «это песня bohemian rapsody»
+        words = g_norm.split()
+        n = len(t_norm.split())
+        for size in {n - 1, n, n + 1}:
+            if 1 <= size <= len(words):
+                for i in range(len(words) - size + 1):
+                    if _fuzzy_equal(" ".join(words[i:i + size]), t_norm):
+                        return True
+    return False
+
+
+# ---- Виселица / Анаграмма / Быстрый стрелок
+HANG_WORDS = [
+    ("компьютер", "техника"), ("телефон", "техника"), ("клавиатура", "техника"),
+    ("наушники", "техника"), ("микрофон", "техника"), ("гитара", "музыка"),
+    ("барабан", "музыка"), ("пианино", "музыка"), ("скрипка", "музыка"),
+    ("жираф", "животное"), ("пингвин", "животное"), ("крокодил", "животное"),
+    ("медведь", "животное"), ("попугай", "животное"), ("черепаха", "животное"),
+    ("арбуз", "еда"), ("бутерброд", "еда"), ("мороженое", "еда"),
+    ("шоколад", "еда"), ("пельмени", "еда"), ("футбол", "спорт"),
+    ("баскетбол", "спорт"), ("велосипед", "спорт"), ("самокат", "транспорт"),
+    ("вертолет", "транспорт"), ("самолет", "транспорт"),
+    ("космонавт", "профессия"), ("программист", "профессия"), ("повар", "профессия"),
+    ("библиотека", "место"), ("университет", "место"), ("аквапарк", "место"),
+    ("динозавр", "существо"), ("робот", "существо"), ("дракон", "существо"),
+]
+HANG_MAX_LIVES = 6
+
+
+def hang_status(word: str, guessed: set, wrong: set, lives: int) -> str:
+    mask = " ".join(c.upper() if c in guessed else "_" for c in word)
+    hearts = "❤️" * lives + "🖤" * (HANG_MAX_LIVES - lives)
+    wrong_txt = ", ".join(sorted(c.upper() for c in wrong)) or "—"
+    return f"<code>{mask}</code>\n{hearts}\nНе подошли: {wrong_txt}"
+
+
+async def start_hang(update, context, chat, user) -> bool:
+    if await busy_check(update, chat):
+        return False
+    word, category = random.choice(HANG_WORDS)
+    sec = GAME_SECONDS["hang"]
+    await launch_game(
+        update, context, chat, user, "hang",
+        f"🔤 <b>ВИСЕЛИЦА!</b> Категория: {category}.\n"
+        f"Пишите по одной букве или слово целиком. Ошибиться можно {HANG_MAX_LIVES} раз.\n\n"
+        f"{hang_status(word, set(), set(), HANG_MAX_LIVES)}\n\n⏱ {sec} секунд.",
+        sec,
+        f"⌛ Время вышло. Слово было «{word}».",
+        word=word, guessed=set(), wrong=set(), lives=HANG_MAX_LIVES,
+    )
+    return True
+
+
+def scramble(word: str) -> str:
+    letters = list(word)
+    for _ in range(30):
+        random.shuffle(letters)
+        if "".join(letters) != word:
+            break
+    return " ".join(c.upper() for c in letters)
+
+
+async def start_anagram(update, context, chat, user) -> bool:
+    if await busy_check(update, chat):
+        return False
+    word, category = random.choice(HANG_WORDS)
+    sec = GAME_SECONDS["anagram"]
+    await launch_game(
+        update, context, chat, user, "anagram",
+        f"🔀 <b>АНАГРАММА!</b> Составьте слово из букв (категория: {category}):\n\n"
+        f"<code>{scramble(word)}</code>\n\n⏱ {sec} секунд.",
+        sec,
+        f"⌛ Время вышло. Слово было «{word}».",
+        check=lambda t: clean_answer(t) == word, reward=REWARD_ANAGRAM,
+    )
+    return True
+
+
+async def react_end(bot, game):
+    _drop_game(game["chat_id"], game)
+    await bot.send_message(game["chat_id"], "⌛ Никто не успел нажать на курок 🤷")
+
+
+async def react_go(bot, game):
+    game["state"] = "go"
+    await bot.send_message(game["chat_id"], "🔫 <b>ПЫЩ!</b> Пишите «пыщ» СЕЙЧАС!", parse_mode=ParseMode.HTML)
+    game["go_at"] = time.monotonic()
+    schedule_timeout(bot, game["chat_id"], game, 15, action=react_end)
+
+
+async def start_react(update, context, chat, user) -> bool:
+    if await busy_check(update, chat):
+        return False
+    game = {
+        "kind": "react", "starter": user.id, "task": None, "timeout_text": "",
+        "state": "wait", "out": set(), "go_at": None, "chat_id": chat.id,
+    }
+    GAMES[chat.id] = game
+    schedule_timeout(context.bot, chat.id, game, random.uniform(3, 8), action=react_go)
+    await say(
+        update,
+        "🤠 <b>БЫСТРЫЙ СТРЕЛОК!</b>\n"
+        "Когда я напишу «ПЫЩ!», первым напишите слово <b>пыщ</b>.\n"
+        "Поторопитесь раньше времени — выбываете!",
+    )
+    return True
+
+
+# ---- Муз-баттл
+def battle_player(user) -> tuple:
+    """(id, упоминание, имя)"""
+    return (user.id, mention_user(user), display_name(user.id, user.username, user.first_name))
+
+
+async def start_mbattle(update, context, chat, user, arg) -> bool:
+    if await busy_check(update, chat):
+        return False
+    if arg.startswith("@"):
+        row = find_member(chat.id, arg[1:])
+        if row is None:
+            await say(update, "Не знаю такого участника 😕 Пусть он напишет хоть одно сообщение в чате.")
+            return False
+        if row[0] == user.id:
+            await say(update, "С собой играть нельзя 🙂")
+            return False
+        target = (row[0], mention_row(row), display_name(row[0], row[1], row[2]))
+    else:
+        t = await reply_target(update, user, "Муз баттл")
+        if t is None:
+            return False
+        target = battle_player(t)
+    me = battle_player(user)
+    bid = next_game_id()
+    game = {
+        "kind": "mbattle", "id": bid, "chat_id": chat.id, "starter": user.id, "task": None,
+        "timeout_text": "", "players": [me, target], "rounds": [(0, 1), (1, 0)],
+        "round": 0, "scores": [0, 0], "stage": "invite",
+        "title": None, "line": None, "attempts": 0, "prompt_id": None,
+    }
+    GAMES[chat.id] = game
+    GAMES_BY_ID[bid] = game
+    schedule_timeout(context.bot, chat.id, game, BATTLE_INVITE_SECONDS, action=battle_invite_timeout)
+    kb = InlineKeyboardMarkup(
+        [[
+            InlineKeyboardButton("✅ Принять", callback_data=f"mb:y:{bid}"),
+            InlineKeyboardButton("❌ Отказаться", callback_data=f"mb:n:{bid}"),
+        ]]
+    )
+    await update.effective_message.reply_text(
+        f"🎵 <b>МУЗ-БАТТЛ!</b>\n{me[1]} вызывает {target[1]} на музыкальный баттл!\n\n"
+        "Два раунда. В раунде один загадывает песню: название присылает мне в личку "
+        "(это секрет), а я показываю в чате строчку из неё. Второй угадывает название. "
+        "Потом меняетесь. Кто угадал больше — победил.\n\n"
+        f"{target[1]}, принимаешь? ⏱ {BATTLE_INVITE_SECONDS} сек.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=kb,
+    )
+    return True
+
+
+async def battle_invite_timeout(bot, game):
+    _drop_game(game["chat_id"], game)
+    await bot.send_message(
+        game["chat_id"], f"⌛ {game['players'][1][1]} не ответил — баттл отменён.", parse_mode=ParseMode.HTML
+    )
+
+
+async def battle_begin_round(bot, game):
+    ai, gi = game["rounds"][game["round"]]
+    asker, guesser = game["players"][ai], game["players"][gi]
+    game["stage"] = "wait_title"
+    game["title"] = game["line"] = None
+    kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton(
+            "🔒 Загадать песню (в личке)",
+            url=f"https://t.me/{bot.username}?start=mb_{game['id']}",
+        )]]
+    )
+    await bot.send_message(
+        game["chat_id"],
+        f"🎵 <b>Раунд {game['round'] + 1} из {len(game['rounds'])}.</b> "
+        f"{asker[1]} загадывает песню, {guesser[1]} угадывает.\n\n"
+        f"{asker[1]}, нажми кнопку, пришли мне в личку название песни и строчку из неё. "
+        f"⏱ {BATTLE_SETUP_SECONDS // 60} мин.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=kb,
+    )
+    schedule_timeout(bot, game["chat_id"], game, BATTLE_SETUP_SECONDS, action=battle_setup_timeout)
+
+
+async def battle_setup_timeout(bot, game):
+    asker = game["players"][game["rounds"][game["round"]][0]]
+    _drop_game(game["chat_id"], game)
+    await bot.send_message(
+        game["chat_id"], f"⌛ {asker[1]} не загадал песню — баттл отменён.", parse_mode=ParseMode.HTML
+    )
+
+
+async def battle_dm_start(update, context, bid: int) -> None:
+    """Игрок нажал кнопку «Загадать песню» (ссылка /start mb_<id>)."""
+    user = update.effective_user
+    game = GAMES_BY_ID.get(bid)
+    msg = update.effective_message
+    if game is None or game["kind"] != "mbattle" or game["stage"] != "wait_title":
+        await msg.reply_text("Эта игра уже закончилась или сейчас не твоя очередь загадывать 🙂")
+        return
+    asker = game["players"][game["rounds"][game["round"]][0]]
+    if user.id != asker[0]:
+        await msg.reply_text("Сейчас загадывает другой игрок 🙂")
+        return
+    DM_PENDING[user.id] = ("mb", bid)
+    await msg.reply_text(
+        "🎵 Напиши <b>название песни</b>, которую загадываешь. Оно останется секретом.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def battle_dm_message(update, context, game) -> None:
+    user = update.effective_user
+    msg = update.effective_message
+    text = " ".join((msg.text or "").split())
+    if game["stage"] == "wait_title":
+        if len(text) < 2:
+            await msg.reply_text("Слишком коротко. Напиши название песни.")
+            return
+        game["title"] = text[:100]
+        game["stage"] = "wait_line"
+        await msg.reply_text(
+            "Принято ✅ Теперь пришли <b>строчку из песни</b> (одну-две строки), "
+            "я покажу её в чате.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    if game["stage"] == "wait_line":
+        if len(text) < 3:
+            await msg.reply_text("Слишком коротко. Пришли строчку из песни.")
+            return
+        game["line"] = text[:300]
+        game["stage"] = "guess"
+        game["attempts"] = BATTLE_ATTEMPTS
+        DM_PENDING.pop(user.id, None)
+        ai, gi = game["rounds"][game["round"]]
+        asker, guesser = game["players"][ai], game["players"][gi]
+        await msg.reply_text("Готово! Строчка отправлена в чат, ждём ответ 🎧")
+        sent = await context.bot.send_message(
+            game["chat_id"],
+            f"🎵 <b>Строчка от {asker[1]}:</b>\n«{html.escape(game['line'])}»\n\n"
+            f"{guesser[1]}, назови песню <b>ответом на это сообщение</b>! "
+            f"Попыток: {BATTLE_ATTEMPTS} · ⏱ {BATTLE_GUESS_SECONDS} сек.",
+            parse_mode=ParseMode.HTML,
+        )
+        game["prompt_id"] = sent.message_id
+        schedule_timeout(context.bot, game["chat_id"], game, BATTLE_GUESS_SECONDS, action=battle_guess_timeout)
+
+
+async def battle_next(bot, game) -> None:
+    game["round"] += 1
+    if game["round"] < len(game["rounds"]):
+        await battle_begin_round(bot, game)
+        return
+    p1, p2 = game["players"]
+    s1, s2 = game["scores"]
+    finish_game(game["chat_id"])
+    head = f"🏁 <b>Муз-баттл окончен!</b>\n{p1[2]}: {s1} · {p2[2]}: {s2}\n"
+    if s1 == s2:
+        coins_add(p1[0], REWARD_BATTLE_TIE)
+        coins_add(p2[0], REWARD_BATTLE_TIE)
+        tail = f"🤝 Ничья! Каждому +{REWARD_BATTLE_TIE} MOGG."
+    else:
+        winner = p1 if s1 > s2 else p2
+        coins_add(winner[0], REWARD_BATTLE_WIN)
+        tail = f"🏆 Победил {winner[1]}! +{REWARD_BATTLE_WIN} MOGG."
+    await bot.send_message(game["chat_id"], head + tail, parse_mode=ParseMode.HTML)
+
+
+async def battle_guess_timeout(bot, game) -> None:
+    await bot.send_message(
+        game["chat_id"],
+        f"⌛ Время вышло. Это была «{html.escape(game['title'])}».",
+        parse_mode=ParseMode.HTML,
+    )
+    await battle_next(bot, game)
+
+
+async def battle_guess(update, context, chat, user, game) -> bool:
+    if game["stage"] != "guess":
+        return False
+    gi = game["rounds"][game["round"]][1]
+    guesser = game["players"][gi]
+    msg = update.effective_message
+    reply = msg.reply_to_message
+    if user.id != guesser[0] or reply is None or reply.message_id != game["prompt_id"]:
+        return False
+    title = game["title"]
+    if title_matches(msg.text or "", title):
+        game["scores"][gi] += 1
+        _cancel_task(game.get("task"))
+        await say(update, f"✅ Правильно! Это «{html.escape(title)}» 🎉")
+        await battle_next(context.bot, game)
+        return True
+    game["attempts"] -= 1
+    if game["attempts"] > 0:
+        await say(update, f"❌ Не то. Осталось попыток: {game['attempts']}")
+        return True
+    _cancel_task(game.get("task"))
+    await say(update, f"❌ Попытки кончились. Это была «{html.escape(title)}».")
+    await battle_next(context.bot, game)
+    return True
+
+
+# ---- «Испорченный телефон» (фразы приходят каждому в личку)
 PHONE_LABELS = {"write": "Оригинал", "rewrite": "Пересказ", "continue": "Продолжение"}
 
 
-def phone_prompt(step: int, prev_text: str | None) -> str:
-    head = f"📞 <b>ИСПОРЧЕННЫЙ ТЕЛЕФОН</b> — шаг {step + 1} из {len(PHONE_STEPS)}\n\n"
-    kind = PHONE_STEPS[step]
-    if kind == "write":
-        body = "Ответьте на это сообщение любым предложением, которое придумаете сами."
-    elif kind == "rewrite":
-        body = f"Перепишите своими словами (ответом на это сообщение):\n«{html.escape(prev_text or '')}»"
-    else:
-        body = f"Продолжите историю одним предложением (ответом на это сообщение):\n«{html.escape(prev_text or '')}»"
-    return head + body + f"\n\n⏱ {PHONE_STEP_SECONDS} секунд. Каждый раз отвечает новый человек."
+async def try_dm(bot, user_id: int, text: str) -> bool:
+    try:
+        await bot.send_message(user_id, text, parse_mode=ParseMode.HTML)
+        return True
+    except Exception as e:
+        log.info("Не удалось написать в личку %s: %r", user_id, e)
+        return False
 
 
-def phone_summary(chain) -> str:
-    icons = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
-    lines = ["📞 <b>Испорченный телефон — итог</b>", ""]
-    for i, (name, kind, text) in enumerate(chain):
-        lines.append(f"{icons[i]} <b>{PHONE_LABELS[kind]}</b> ({name}): {html.escape(text)}")
-    return "\n".join(lines)
+def phone_join_text(game: dict) -> str:
+    names = ", ".join(p["mention"] for p in game["players"]) or "пока никого"
+    return (
+        "📞 <b>ИСПОРЧЕННЫЙ ТЕЛЕФОН</b>\n"
+        "Я пришлю каждому в личку фразу от предыдущего игрока: нужно её изменить и отправить мне. "
+        "В конце покажу в чате, во что превратилась первая фраза.\n\n"
+        f"Нужно от {PHONE_MIN} до {PHONE_MAX} человек. Нажмите «Участвую».\n"
+        "⚠️ Сначала откройте личку со мной и нажмите «Старт», иначе я не смогу вам написать.\n\n"
+        f"Участники ({len(game['players'])}): {names}\n"
+        f"⏱ Набор {PHONE_JOIN_SECONDS} сек. Начать раньше может тот, кто запустил игру."
+    )
 
 
-def phone_timeout_text(game: dict) -> str:
-    if not game["chain"]:
-        return "⌛ Никто не ответил, игра остановлена."
-    return "⌛ Время вышло, игра остановлена.\n\n" + phone_summary(game["chain"])
+def phone_join_keyboard(pid: int, bot_username: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✋ Участвую", callback_data=f"ph:j:{pid}"),
+                InlineKeyboardButton("▶️ Начать", callback_data=f"ph:s:{pid}"),
+            ],
+            [InlineKeyboardButton("🤖 Открыть личку с ботом", url=f"https://t.me/{bot_username}")],
+        ]
+    )
 
 
 async def start_phone(update, context, chat, user) -> bool:
     if await busy_check(update, chat):
         return False
-    await launch_game(
-        update, context, chat, user, "phone",
-        phone_prompt(0, None), PHONE_STEP_SECONDS, phone_timeout_text,
-        step=0, chain=[], players=[], last_user=None,
+    pid = next_game_id()
+    game = {
+        "kind": "phone", "id": pid, "chat_id": chat.id, "starter": user.id, "task": None,
+        "timeout_text": "", "stage": "join", "players": [], "order": [], "i": 0,
+        "text": None, "chain": [], "cur_kind": "write", "join_msg_id": None,
+    }
+    GAMES[chat.id] = game
+    GAMES_BY_ID[pid] = game
+    schedule_timeout(context.bot, chat.id, game, PHONE_JOIN_SECONDS, action=phone_join_timeout)
+    sent = await update.effective_message.reply_text(
+        phone_join_text(game),
+        parse_mode=ParseMode.HTML,
+        reply_markup=phone_join_keyboard(pid, context.bot.username),
     )
+    game["join_msg_id"] = sent.message_id
     return True
 
 
-async def phone_message(update, context, chat, user, game) -> bool:
+async def phone_join_timeout(bot, game) -> None:
+    if len(game["players"]) >= PHONE_MIN:
+        await phone_begin(bot, game)
+        return
+    _drop_game(game["chat_id"], game)
+    await bot.send_message(
+        game["chat_id"], f"⌛ Не набралось {PHONE_MIN} человек — игра отменена."
+    )
+
+
+async def phone_begin(bot, game) -> None:
+    random.shuffle(game["players"])
+    game["order"] = list(game["players"])
+    game["stage"] = "run"
+    game["i"] = 0
+    await bot.send_message(
+        game["chat_id"],
+        "📞 <b>Игра началась!</b> Каждый получит фразу в личку, когда придёт его очередь.",
+        parse_mode=ParseMode.HTML,
+    )
+    await phone_next(bot, game)
+
+
+async def phone_next(bot, game) -> None:
+    while True:
+        i = game["i"]
+        if i >= len(game["order"]):
+            await phone_finish(bot, game)
+            return
+        p = game["order"][i]
+        kind = "write" if i == 0 else ("rewrite" if i % 2 == 1 else "continue")
+        if game["text"] is None:
+            kind = "write"
+        game["cur_kind"] = kind
+        prev = html.escape(game["text"] or "")
+        if kind == "write":
+            body = "Придумай и пришли любое предложение."
+        elif kind == "rewrite":
+            body = f"Перепиши эту фразу <b>своими словами</b> и пришли мне:\n«{prev}»"
+        else:
+            body = f"<b>Продолжи</b> историю одним предложением и пришли мне:\n«{prev}»"
+        ok = await try_dm(
+            bot, p["id"],
+            f"📞 <b>Твоя очередь!</b> (ход {i + 1} из {len(game['order'])})\n\n{body}\n\n"
+            f"⏱ {PHONE_STEP_SECONDS} сек.",
+        )
+        if ok:
+            DM_PENDING[p["id"]] = ("ph", game["id"])
+            await bot.send_message(
+                game["chat_id"],
+                f"📞 Ход {i + 1} из {len(game['order'])}: {p['mention']} получил(а) фразу в личку.",
+                parse_mode=ParseMode.HTML,
+            )
+            schedule_timeout(bot, game["chat_id"], game, PHONE_STEP_SECONDS, action=phone_step_timeout)
+            return
+        game["chain"].append((p["id"], p["name"], kind, None))  # не смог получить личку
+        game["i"] += 1
+
+
+async def phone_step_timeout(bot, game) -> None:
+    p = game["order"][game["i"]]
+    DM_PENDING.pop(p["id"], None)
+    await try_dm(bot, p["id"], "⌛ Время вышло, тебя пропустили.")
+    game["chain"].append((p["id"], p["name"], game["cur_kind"], None))
+    game["i"] += 1
+    await phone_next(bot, game)
+
+
+async def phone_dm_message(update, context, game) -> None:
+    user = update.effective_user
     msg = update.effective_message
-    reply = msg.reply_to_message
-    if reply is None or reply.message_id != game.get("prompt_id"):
-        return False
-    if user.id == game["last_user"]:
-        await say(update, "Подожди, сейчас должен ответить кто-то другой 🙂")
-        return True
+    p = game["order"][game["i"]] if game["stage"] == "run" and game["i"] < len(game["order"]) else None
+    if p is None or p["id"] != user.id:
+        DM_PENDING.pop(user.id, None)
+        await msg.reply_text("Сейчас не твоя очередь 🙂")
+        return
     text = " ".join((msg.text or "").split())[:300]
     if len(text) < 2:
-        return False
-    step = game["step"]
-    game["chain"].append(
-        (display_name(user.id, user.username, user.first_name), PHONE_STEPS[step], text)
-    )
-    game["players"].append(user.id)
-    game["last_user"] = user.id
-    step += 1
-    if step >= len(PHONE_STEPS):
-        finish_game(chat.id)
-        for uid in set(game["players"]):
-            coins_add(uid, REWARD_PHONE)
-        await say(
-            update,
-            phone_summary(game["chain"]) + f"\n\n🎁 Каждому участнику +{REWARD_PHONE} MOGG.",
-        )
-        return True
-    game["step"] = step
-    sent = await say(update, phone_prompt(step, text))
-    game["prompt_id"] = sent.message_id
-    schedule_timeout(context.bot, chat.id, game, PHONE_STEP_SECONDS)
-    return True
+        await msg.reply_text("Слишком коротко, попробуй ещё раз.")
+        return
+    DM_PENDING.pop(user.id, None)
+    game["chain"].append((p["id"], p["name"], game["cur_kind"], text))
+    game["text"] = text
+    game["i"] += 1
+    await msg.reply_text("Принято! Передаю дальше 📞")
+    await phone_next(context.bot, game)
+
+
+async def phone_finish(bot, game) -> None:
+    chain = game["chain"]
+    finish_game(game["chat_id"])
+    answered = [c for c in chain if c[3]]
+    if not answered:
+        await bot.send_message(game["chat_id"], "📞 Никто не прислал фразу — игра закончилась без результата.")
+        return
+    icons = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
+    lines = ["📞 <b>Испорченный телефон — итог</b>", ""]
+    for i, (_uid, name, kind, text) in enumerate(chain):
+        if text:
+            lines.append(f"{icons[i]} <b>{PHONE_LABELS[kind]}</b> ({name}): {html.escape(text)}")
+        else:
+            lines.append(f"{icons[i]} {name}: пропустил(а)")
+    for uid in {c[0] for c in answered}:
+        coins_add(uid, REWARD_PHONE)
+    lines.append(f"\n🎁 Каждому, кто ответил, +{REWARD_PHONE} MOGG.")
+    await bot.send_message(game["chat_id"], "\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+# ---- кнопки в группе: муз-баттл и набор в телефон
+async def on_game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    user = q.from_user
+    parts = (q.data or "").split(":")
+    answered = [False]
+
+    async def ack(text=None, alert=False):
+        if not answered[0]:
+            answered[0] = True
+            await q.answer(text, show_alert=alert) if text else await q.answer()
+
+    async def edit(text, markup=None):
+        try:
+            await q.edit_message_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+        except Exception as e:
+            log.debug("edit_message_text: %r", e)
+
+    try:
+        if len(parts) != 3 or not parts[2].isdigit():
+            await ack()
+            return
+        action, op, gid = parts[0], parts[1], int(parts[2])
+        game = GAMES_BY_ID.get(gid)
+
+        if action == "mb":
+            if game is None or game["kind"] != "mbattle" or game["stage"] != "invite":
+                await ack("Это приглашение уже неактуально.", True)
+                return
+            target = game["players"][1]
+            if user.id != target[0]:
+                await ack("Это приглашение не для тебя 🙂", True)
+                return
+            await ack()
+            if op == "n":
+                finish_game(game["chat_id"])
+                await edit(f"❌ {target[1]} отказался от баттла.")
+            elif op == "y":
+                await edit(f"✅ {target[1]} принял вызов!")
+                await battle_begin_round(context.bot, game)
+            return
+
+        if action == "ph":
+            if game is None or game["kind"] != "phone" or game["stage"] != "join":
+                await ack("Набор уже закончен.", True)
+                return
+            kb = phone_join_keyboard(gid, context.bot.username)
+            if op == "j":
+                if any(p["id"] == user.id for p in game["players"]):
+                    await ack("Ты уже в игре ✅", True)
+                    return
+                if len(game["players"]) >= PHONE_MAX:
+                    await ack("Мест больше нет.", True)
+                    return
+                ok = await try_dm(
+                    context.bot, user.id,
+                    "✅ Ты в игре «Испорченный телефон»! Жди своей очереди — я напишу сюда.",
+                )
+                if not ok:
+                    await ack(
+                        f"Сначала открой личку со мной и нажми «Старт»: t.me/{context.bot.username}",
+                        True,
+                    )
+                    return
+                game["players"].append(
+                    {"id": user.id, "mention": mention_user(user),
+                     "name": display_name(user.id, user.username, user.first_name)}
+                )
+                await ack("Ты в игре! ✅")
+                await edit(phone_join_text(game), kb)
+            elif op == "s":
+                if user.id != game["starter"]:
+                    await ack("Начать может только тот, кто запустил игру.", True)
+                    return
+                if len(game["players"]) < PHONE_MIN:
+                    await ack(f"Нужно минимум {PHONE_MIN} человека.", True)
+                    return
+                await ack()
+                await edit("📞 Набор закончен, начинаем!")
+                await phone_begin(context.bot, game)
+            return
+        await ack()
+    finally:
+        if not answered[0]:
+            try:
+                await q.answer()
+            except Exception:
+                pass
+
+
+async def on_private_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Текст в личке: ответы в играх (название песни, фраза в телефоне)."""
+    user = update.effective_user
+    msg = update.effective_message
+    if user is None or msg is None or not msg.text:
+        return
+    pending = DM_PENDING.get(user.id)
+    game = GAMES_BY_ID.get(pending[1]) if pending else None
+    if pending is None or game is None:
+        DM_PENDING.pop(user.id, None)
+        for g in list(GAMES_BY_ID.values()):
+            if g.get("kind") == "phone" and any(p["id"] == user.id for p in g["players"]):
+                if g["stage"] == "join":
+                    await msg.reply_text("Ты записан в игру 📞 Жди начала: я напишу, когда придёт твоя очередь.")
+                    return
+                if g["stage"] == "run":
+                    await msg.reply_text("Сейчас не твоя очередь 🙂 Я напишу, когда она придёт.")
+                    return
+        await msg.reply_text("Привет! Напиши /start, чтобы открыть меню 🙂")
+        return
+    if pending[0] == "mb" and game["kind"] == "mbattle":
+        await battle_dm_message(update, context, game)
+    elif pending[0] == "ph" and game["kind"] == "phone":
+        await phone_dm_message(update, context, game)
 
 
 # ---- ответы участников во время игры
@@ -1383,7 +2311,7 @@ async def handle_game_message(update, context, chat, user) -> bool:
         return False
     text = msg.text
     kind = game["kind"]
-    if kind in ("fast", "quiz", "captcha", "emoji"):
+    if kind in ("fast", "quiz", "captcha", "emoji", "anagram"):
         if game["check"](text):
             finish_game(chat.id)
             await award_win(update, user, game["reward"])
@@ -1406,8 +2334,52 @@ async def handle_game_message(update, context, chat, user) -> bool:
         else:
             await say(update, "⬆️ Выше" if game["secret"] > n else "⬇️ Ниже")
         return True
-    if kind == "phone":
-        return await phone_message(update, context, chat, user, game)
+    if kind == "hang":
+        t = clean_answer(text)
+        word = game["word"]
+        if t == word:
+            finish_game(chat.id)
+            await award_win(update, user, REWARD_HANG, "отгадал слово!", f"\nСлово: «{word}»")
+            return True
+        if not re.fullmatch(r"[а-я]", t):
+            return False
+        if t in game["guessed"] or t in game["wrong"]:
+            await say(update, "Эта буква уже была 🙂")
+            return True
+        if t in word:
+            game["guessed"].add(t)
+            if all(c in game["guessed"] for c in word):
+                finish_game(chat.id)
+                await award_win(update, user, REWARD_HANG, "отгадал слово!", f"\nСлово: «{word}»")
+            else:
+                await say(update, f"✅ Есть буква «{t.upper()}»!\n"
+                          + hang_status(word, game["guessed"], game["wrong"], game["lives"]))
+        else:
+            game["wrong"].add(t)
+            game["lives"] -= 1
+            if game["lives"] <= 0:
+                finish_game(chat.id)
+                await say(update, f"💀 Жизни кончились. Слово было «{word}».")
+            else:
+                await say(update, f"❌ Буквы «{t.upper()}» нет.\n"
+                          + hang_status(word, game["guessed"], game["wrong"], game["lives"]))
+        return True
+    if kind == "react":
+        if clean_answer(text) != "пыщ":
+            return False
+        if game["state"] == "wait":
+            if user.id not in game["out"]:
+                game["out"].add(user.id)
+                await say(update, f"💥 {mention_user(user)} поспешил и выбывает!")
+            return True
+        if user.id in game["out"]:
+            return True
+        elapsed = time.monotonic() - (game["go_at"] or time.monotonic())
+        finish_game(chat.id)
+        await award_win(update, user, REWARD_REACT, "оказался самым быстрым!", f"\n⚡ ≈{elapsed:.1f} с")
+        return True
+    if kind == "mbattle":
+        return await battle_guess(update, context, chat, user, game)
     return False
 
 
@@ -1439,13 +2411,27 @@ async def cmd_balance(update: Update, chat, user) -> bool:
 async def run_command(cmd: str, update: Update, context, chat, user, arg: str = "") -> bool:
     """Выполняет команду. True — команда сработала (запускаем кулдаун)."""
     if cmd == "mogg":
-        return await reply_action(update, user, "Моггнуть", "🤫", "{a} моггнул {b}")
+        return await cmd_mogg(update, context, chat, user)
+    if cmd == "nickjoke":
+        await say(update, NICK_JOKE_TEXT)
+        return True
     if cmd.startswith("act:"):
         phrase = cmd[4:]
         emoji, template = ACTIONS[phrase]
+        key = LOCKED.get(phrase)
+        if key and not unlock_has(user.id, key):
+            price = PAID_COMMANDS[key][1]
+            await say(
+                update,
+                f"🔒 Команда «{html.escape(phrase.capitalize())}» платная: {price} MOGG (покупается один раз, "
+                "работает во всех группах).\nКупить: напиши мне в личку /start → «Магазин команд».",
+            )
+            return False
         return await reply_action(update, user, phrase.capitalize(), emoji, template)
     if cmd in ("whom", "who"):
-        pool = candidates(chat.id, [user.id, context.bot.id])
+        chad_id = chad_today_id(chat.id, context.bot.id)  # чад дня «не выпадает»
+        exclude = [user.id, context.bot.id] + ([chad_id] if chad_id is not None else [])
+        pool = candidates(chat.id, exclude)
         if not pool:
             await say(
                 update,
@@ -1485,6 +2471,14 @@ async def run_command(cmd: str, update: Update, context, chat, user, arg: str = 
         return await start_quiz(update, context, chat, user, arg)
     if cmd == "phone":
         return await start_phone(update, context, chat, user)
+    if cmd == "mbattle":
+        return await start_mbattle(update, context, chat, user, arg)
+    if cmd == "hang":
+        return await start_hang(update, context, chat, user)
+    if cmd == "anagram":
+        return await start_anagram(update, context, chat, user)
+    if cmd == "react":
+        return await start_react(update, context, chat, user)
     if cmd == "stopgame":
         return await cmd_stopgame(update, chat, user)
     if cmd == "balance":
@@ -1507,7 +2501,12 @@ def detect_command(text: str, bot_username: str | None):
             return None, ""  # команда адресована другому боту
         cmd = SLASH_COMMANDS.get(word)
         return (cmd, arg) if cmd else (None, "")
+    mb = MB_RE_1.match(raw) or MB_RE_2.match(raw)
+    if mb:
+        return "mbattle", "@" + mb.group(1)
     norm = normalize(raw)
+    if bot_username and norm == f"изменить ник {bot_username.lower()}":
+        return "nickjoke", ""
     cmd = COMMANDS.get(norm)
     if cmd:
         return cmd, ""
@@ -1536,6 +2535,7 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # 1) Собираем участников
     chat_seen(chat.id, chat.title)
     remember(chat.id, user)
+    ensure_vip(chat.id, user)
     if msg.new_chat_members:
         for u in msg.new_chat_members:
             remember(chat.id, u)
@@ -1589,6 +2589,7 @@ def menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("🛒 Магазин титулов", callback_data="shop")],
+            [InlineKeyboardButton("🧩 Магазин команд", callback_data="cs")],
             [
                 InlineKeyboardButton("💰 Баланс", callback_data="bal"),
                 InlineKeyboardButton("🏷 Мои титулы", callback_data="my"),
@@ -1607,8 +2608,9 @@ def menu_text(user_id: int) -> str:
         "🤫 <b>MOGG BOT</b>\n\n"
         f"💰 У тебя {coins_get(user_id)} MOGG\n\n"
         "MOGG-коины выигрываются в играх в группе (/fast, /капча, /число, /эмодзи, "
-        "«Кто быстрее», «Испорченный телефон»). Здесь их можно потратить на титулы: "
-        "титул виден рядом с твоим именем в группе, которую ты выберешь."
+        "«Кто быстрее», «Испорченный телефон», муз-баттл и другие). Здесь их можно потратить:\n"
+        "• на титулы: виден рядом с твоим именем в группе, которую ты выберешь;\n"
+        "• на платные РП-команды: покупаются один раз и работают во всех группах."
     )
 
 
@@ -1616,6 +2618,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
     user = update.effective_user
     if chat.type == "private":
+        args = getattr(context, "args", None) or []
+        if args and args[0].startswith("mb_") and args[0][3:].isdigit():
+            await battle_dm_start(update, context, int(args[0][3:]))
+            return
         await update.effective_message.reply_text(
             menu_text(user.id),
             reply_markup=menu_keyboard(),
@@ -1633,6 +2639,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     user = q.from_user
     data = q.data or ""
+    if data.split(":")[0] in ("mb", "ph"):
+        await on_game_callback(update, context)
+        return
     await q.answer()
 
     async def show(text: str, markup=None):
@@ -1750,6 +2759,65 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception as e:
                 log.warning("Не удалось сообщить о покупке в группу: %r", e)
 
+    elif action == "cs":
+        buttons = []
+        for key, (name, price, _phrases) in PAID_COMMANDS.items():
+            owned = unlock_has(user.id, key)
+            label = f"✅ {name}" if owned else f"{name} — {price} MOGG"
+            buttons.append([InlineKeyboardButton(label, callback_data=f"cc:{key}")])
+        buttons.append([InlineKeyboardButton("⬅️ Назад", callback_data="menu")])
+        await show(
+            "🧩 <b>Магазин команд</b>\n"
+            f"💰 Твой баланс: {coins_get(user.id)} MOGG\n\n"
+            "Платные РП-команды покупаются один раз и работают во всех группах, "
+            "где есть MOGG BOT.",
+            InlineKeyboardMarkup(buttons),
+        )
+
+    elif action == "cc" and len(parts) == 2 and parts[1] in PAID_COMMANDS:
+        key = parts[1]
+        name, price, phrases = PAID_COMMANDS[key]
+        how = ", ".join(f"«{html.escape(p.capitalize())}»" for p in phrases)
+        if unlock_has(user.id, key):
+            await show(
+                f"✅ <b>{html.escape(name)}</b> уже куплено!\nПиши ответом на сообщение: {how}.",
+                back_keyboard("cs"),
+            )
+        else:
+            await show(
+                f"Купить <b>{html.escape(name)}</b> за {price} MOGG?\n"
+                f"Команды: {how} (ответом на сообщение).\n\n"
+                f"💰 Твой баланс: {coins_get(user.id)} MOGG",
+                InlineKeyboardMarkup(
+                    [
+                        [InlineKeyboardButton("✅ Купить", callback_data=f"cb:{key}")],
+                        [InlineKeyboardButton("❌ Отмена", callback_data="cs")],
+                    ]
+                ),
+            )
+
+    elif action == "cb" and len(parts) == 2 and parts[1] in PAID_COMMANDS:
+        key = parts[1]
+        name, price, phrases = PAID_COMMANDS[key]
+        how = ", ".join(f"«{html.escape(p.capitalize())}»" for p in phrases)
+        if unlock_has(user.id, key):
+            await show(f"✅ <b>{html.escape(name)}</b> уже у тебя.", back_keyboard("cs"))
+        elif not coins_spend(user.id, price):
+            await show(
+                f"Не хватает MOGG 😕 Нужно {price}, у тебя {coins_get(user.id)}.\n"
+                "Выигрывай в играх в группе.",
+                back_keyboard("cs"),
+            )
+        else:
+            unlock_add(user.id, key)
+            log.info("Куплена команда %s: user=%s", key, user.id)
+            await show(
+                f"✅ Готово! Открыто: <b>{html.escape(name)}</b>.\n"
+                f"Пиши в группе ответом на сообщение: {how}.\n"
+                f"💰 Остаток: {coins_get(user.id)} MOGG",
+                back_keyboard("cs", "⬅️ В магазин команд"),
+            )
+
     else:
         await show(menu_text(user.id), menu_keyboard())
 
@@ -1831,6 +2899,9 @@ def main() -> None:
     app.add_handler(CommandHandler("ping", cmd_ping))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CallbackQueryHandler(on_callback))
+    app.add_handler(
+        MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, on_private_message)
+    )
     # Все сообщения в группах (включая команды со слэшем: /fast, /капча ...)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS, on_group_message), group=1)
     app.add_error_handler(on_error)
