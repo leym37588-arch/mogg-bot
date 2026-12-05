@@ -112,13 +112,21 @@ LEVELS = [
     "саб 1", "саб 2", "саб 3", "саб 4", "саб 5",
     "ltn", "mtn", "htn", "htn+", "chad", "chad light",
     "true adam", "Absolute beauty of Adam",
+    "Тру Ам Ам",  # секретный уровень (картинка level_14.jpg)
 ]
+SECRET_LEVEL = "Тру Ам Ам"
+SECRET_IDX = LEVELS.index(SECRET_LEVEL)
+# Кому секретный уровень выдаётся сразу (остальные добираются до него сами).
+# Нужные @username (без @, маленькими буквами) можно поменять здесь.
+SECRET_LEVEL_USERS = {"fafklaf", "zxc_yatoro"}
 
 # Особые пользователи: оценка всегда 10/10, а уровень ауры не ниже указанного
 VIP_USERS = {
-    "fafklaf": len(LEVELS) - 1,      # максимальный уровень
-    "zxc_yatoro": LEVELS.index("chad"),  # уровень «chad»
+    "fafklaf": LEVELS.index("Absolute beauty of Adam"),
+    "zxc_yatoro": LEVELS.index("chad"),
 }
+for _name in SECRET_LEVEL_USERS:  # секретный уровень сразу
+    VIP_USERS[_name] = SECRET_IDX
 
 CHAD_PENALTY = 100  # сколько ауры теряет тот, кто пытается моггнуть чада дня
 
@@ -934,10 +942,18 @@ def display_name(user_id: int, username: str | None, first_name: str | None) -> 
 def progress_text(points: int) -> str:
     level = level_of(points)
     name = html.escape(LEVELS[level])
-    if level == len(LEVELS) - 1:
+    if level >= SECRET_IDX:
+        return f"Сейчас ты {name}: секретный уровень 🤫 Выше уже некуда (всего ауры: {points})."
+    if level == SECRET_IDX - 1:  # про секретный уровень не говорим
         return f"Сейчас ты {name} — это максимальный уровень 👑 (всего ауры: {points})."
     need = (level + 1) * LUX_POINTS_PER_LEVEL - points
     return f"Сейчас ты {name}, до {html.escape(LEVELS[level + 1])} осталось {need} ауры."
+
+
+def level_up_text(level: int) -> str:
+    if level >= SECRET_IDX:
+        return f"\n🤫 Секретный уровень открыт: {html.escape(LEVELS[level])}!"
+    return f"\n🎉 Новый уровень: {html.escape(LEVELS[level])}!"
 
 
 async def send_level(update: Update, level: int, text: str) -> None:
@@ -970,7 +986,7 @@ async def handle_lux(update: Update, chat, user) -> None:
     level = level_of(after)
     text = f"И так луксмаксер, ты получил +{gained} ауры! {progress_text(after)}"
     if level > level_of(before):
-        text += f"\n🎉 Новый уровень: {html.escape(LEVELS[level])}!"
+        text += level_up_text(level)
 
     log.info("Луксмаксить: %s +%s, всего %s, уровень %s", user.id, gained, after, LEVELS[level])
     await send_level(update, level, text)
@@ -988,7 +1004,7 @@ async def handle_daily(update: Update, chat, user) -> None:
     level = level_of(after)
     text = f"🌅 Ежедневная аура: +{gained}! {progress_text(after)}"
     if level > level_of(before):
-        text += f"\n🎉 Новый уровень: {html.escape(LEVELS[level])}!"
+        text += level_up_text(level)
     log.info("Ежедневная аура: %s +%s, всего %s", user.id, gained, after)
     await send_level(update, level, text)
 
@@ -1332,6 +1348,7 @@ async def launch_game(update, context, chat, user, kind, intro, seconds, timeout
         else:
             sent = await say(update, intro)
         game["prompt_id"] = sent.message_id
+        game["sent_at"] = time.monotonic()
     except Exception:
         finish_game(chat.id)
         raise
@@ -2313,8 +2330,10 @@ async def handle_game_message(update, context, chat, user) -> bool:
     kind = game["kind"]
     if kind in ("fast", "quiz", "captcha", "emoji", "anagram"):
         if game["check"](text):
+            elapsed = time.monotonic() - game.get("sent_at", time.monotonic())
             finish_game(chat.id)
-            await award_win(update, user, game["reward"])
+            tail = f"\n⏱ Код введён за {elapsed:.2f} с" if kind == "captcha" else ""
+            await award_win(update, user, game["reward"], tail=tail)
             return True
         return False
     if kind == "number":
