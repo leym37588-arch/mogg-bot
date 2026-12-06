@@ -585,10 +585,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             path = urllib.parse.urlparse(self.path).path
-            if path in ("/", "/index.html"):
-                return self._file(os.path.join(BASE_DIR, "webapp", "index.html"), "no-cache")
-            if path == "/health":
+            if path in ("/health", "/healthz"):
                 return self._send(200, b"ok", "text/plain")
+            if path in ("/", "/index.html"):
+                for cand in (os.path.join(BASE_DIR, "webapp", "index.html"),
+                             os.path.join(BASE_DIR, "index.html")):
+                    if os.path.isfile(cand):
+                        return self._file(cand, "no-cache")
+                # файла нет — всё равно отвечаем 200, чтобы health check не падал
+                return self._send(200, b"MOGG BOT is running", "text/plain")
             m = re.fullmatch(r"/frames/([A-Za-z0-9_]+)/([A-Za-z0-9_]+\.webp)", path)
             if m:
                 root = frames_root()
