@@ -30,7 +30,7 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, User
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Update, User, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.error import Conflict, InvalidToken, NetworkError
 from telegram.ext import (
@@ -53,6 +53,13 @@ logging.basicConfig(
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 log = logging.getLogger("mogg-bot")
+
+try:  # мини-приложение (рамки, кейсы, календарь); если файла нет — бот работает без него
+    import miniapp
+except Exception as _e:  # noqa
+    miniapp = None
+    log.warning("miniapp.py не загрузился (%r) — мини-приложение отключено.", _e)
+MINIAPP_OK = False
 
 # ----------------------------------------------------------- настройки ----
 COOLDOWN_SECONDS = 20
@@ -757,6 +764,7 @@ COMMANDS = {
     "чад дня": "chad",
     "команды": "help",
     "оценка": "rate",
+    "приложение": "app",
     "кто быстрее": "quiz",
     "испорченный телефон": "phone",
     "муз баттл": "mbattle",
@@ -788,6 +796,7 @@ SLASH_COMMANDS = {
     "lux": "lux", "top": "top", "mine": "mine", "duel": "duel",
     "help": "help", "команды": "help",
     "stopgame": "stopgame",
+    "app": "app", "приложение": "app",
 }
 
 # «@username Муз баттл» / «Муз баттл @username»
@@ -896,7 +905,8 @@ def build_help() -> str:
         "• Испорченный телефон — фразы приходят в личку\n"
         "• /виселица, /анаграмма, Быстрый стрелок\n"
         "• Стоп игра — остановить свою игру\n"
-        "• Баланс — твои MOGG\n\n"
+        "• Баланс — твои MOGG\n"
+        "• Приложение — рамки, кейсы, адвент-календарь\n\n"
         "<b>Прочее</b>\n"
         "• Чад дня — кто сегодня чад\n"
         "• @username Оценка — оценка от 0 до 10 (или ответом: Оценка)\n"
@@ -925,11 +935,12 @@ def start_cooldown(cmd: str, user_id: int) -> None:
     _last_use[(cmd, user_id)] = time.monotonic()
 
 
-async def say(update: Update, text: str):
+async def say(update: Update, text: str, markup=None):
     return await update.effective_message.reply_text(
         text,
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
+        reply_markup=markup,
     )
 
 
@@ -956,8 +967,38 @@ def level_up_text(level: int) -> str:
     return f"\n🎉 Новый уровень: {html.escape(LEVELS[level])}!"
 
 
+async def send_card_gif(update: Update, level: int, text: str) -> bool:
+    """GIF-карточка: круг с портретом уровня в выбранной рамке. True — отправлено."""
+    user = update.effective_user
+    if not MINIAPP_OK or user is None or not miniapp.have_frames():
+        return False
+    msg = update.effective_message
+    skin = await asyncio.to_thread(miniapp.equipped_skin, user.id)
+    fid = await asyncio.to_thread(miniapp.gif_file_id, skin, level)
+    if fid:
+        try:
+            await msg.reply_animation(animation=fid, caption=text, parse_mode=ParseMode.HTML)
+            return True
+        except Exception as e:  # file_id мог устареть — пересоберём
+            log.warning("file_id карточки не подошёл (%r), собираю заново", e)
+    path = await asyncio.to_thread(miniapp.render_card, skin, level)
+    if not path:
+        return False
+    with open(path, "rb") as f:
+        sent = await msg.reply_animation(animation=f, caption=text, parse_mode=ParseMode.HTML)
+    new_id = getattr(getattr(sent, "animation", None), "file_id", None)
+    if new_id:
+        await asyncio.to_thread(miniapp.gif_file_id_save, skin, level, new_id)
+    return True
+
+
 async def send_level(update: Update, level: int, text: str) -> None:
-    """Картинка уровня с подписью; если картинки нет — просто текст."""
+    """Карточка уровня (GIF с рамкой) с подписью; запасной вариант — картинка или просто текст."""
+    try:
+        if await send_card_gif(update, level, text):
+            return
+    except Exception as e:
+        log.warning("GIF-карточка не отправилась (%r), шлю обычную картинку", e)
     path = level_photo_path(level)
     if path:
         try:
@@ -2632,6 +2673,15 @@ async def run_command(cmd: str, update: Update, context, chat, user, arg: str = 
     if cmd == "help":
         await say(update, HELP_TEXT)
         return True
+    if cmd == "app":
+        link = f"https://t.me/{context.bot.username}?start=app"
+        await say(
+            update,
+            "📱 <b>Мини-приложение MOGG BOT</b>: профиль, рамки, кейсы и адвент-календарь.\n"
+            "Открывается у меня в личке: нажми кнопку, затем «Открыть приложение».",
+            InlineKeyboardMarkup([[InlineKeyboardButton("Открыть в личке", url=link)]]),
+        )
+        return True
     return False
 
 
@@ -2731,9 +2781,18 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ------------------------------------------------- личка: меню и магазин --
+def webapp_url() -> str:
+    url = os.environ.get("WEBAPP_URL", "").strip().rstrip("/")
+    return url if url.startswith("https://") else ""
+
+
 def menu_keyboard() -> InlineKeyboardMarkup:
+    top = []
+    if MINIAPP_OK and webapp_url():
+        top = [[InlineKeyboardButton("📱 Открыть приложение", web_app=WebAppInfo(url=webapp_url()))]]
     return InlineKeyboardMarkup(
-        [
+        top
+        + [
             [InlineKeyboardButton("🛒 Магазин титулов", callback_data="shop")],
             [InlineKeyboardButton("🧩 Магазин команд", callback_data="cs")],
             [
@@ -2998,6 +3057,27 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ------------------------------------------------------ запуск и проверки --
+def setup_miniapp() -> bool:
+    """Подключаем мини-приложение к базе и командам бота."""
+    global MINIAPP_OK
+    if miniapp is None:
+        return False
+    try:
+        miniapp.bind(
+            db_run=db_run, db_lock=_db_lock, db_exec=_exec,
+            coins_get=coins_get, coins_add=coins_add, coins_spend=coins_spend,
+            user_groups=user_groups, lux_get=lux_get, LEVELS=LEVELS, level_of=level_of,
+            secret_idx=SECRET_IDX, per_level=LUX_POINTS_PER_LEVEL, tz=TZ_OFFSET_HOURS,
+            token=lambda: os.environ.get("BOT_TOKEN", "").strip(),
+        )
+        miniapp.init_schema()
+        MINIAPP_OK = True
+    except Exception as e:
+        log.error("Мини-приложение не включилось: %r", e)
+        MINIAPP_OK = False
+    return MINIAPP_OK
+
+
 async def heartbeat():
     while True:
         await asyncio.sleep(600)
@@ -3024,6 +3104,26 @@ async def post_init(app: Application):
         )
 
     app.bot_data["heartbeat"] = asyncio.create_task(heartbeat())
+
+    if MINIAPP_OK:
+        port = int(os.environ.get("PORT", "8080") or 8080)
+        try:
+            miniapp.start_server(port)
+        except Exception as e:
+            log.warning("Сервер мини-приложения не запустился на порту %s: %r", port, e)
+        if webapp_url():
+            log.info("Мини-приложение: адрес %s", webapp_url())
+            try:  # постоянная кнопка «Приложение» рядом с полем ввода в личке с ботом
+                await app.bot.set_chat_menu_button(
+                    menu_button=MenuButtonWebApp(text="Приложение", web_app=WebAppInfo(url=webapp_url()))
+                )
+            except Exception as e:
+                log.warning("Не удалось поставить кнопку меню: %r", e)
+        else:
+            log.warning("WEBAPP_URL не задан — кнопка «Открыть приложение» не показывается. "
+                        "Добавьте переменную WEBAPP_URL (https-адрес вашего сервиса).")
+        if not miniapp.have_frames():
+            log.warning("Папка с рамками (frames/) не найдена — GIF-карточки отключены, шлю обычные картинки.")
     log.info("MOGG BOT запущен и ждёт сообщений.")
 
 
@@ -3037,6 +3137,7 @@ def main() -> None:
         sys.exit(1)
 
     db_init()
+    setup_miniapp()
 
     app = Application.builder().token(token).post_init(post_init).build()
 
