@@ -79,6 +79,7 @@ ADVENT = {
 }
 
 CARD_VERSION = "v2"
+APP_BUILD = "r4-frames-anywhere"
 CARD_W, CARD_H = 384, 456
 FRAME_BOX = (48, 18)       # где лежит рамка 288x288 на карточке
 HOLE_R = 92                # радиус «дырки» в рамке (под портрет)
@@ -610,6 +611,12 @@ class Handler(BaseHTTPRequestHandler):
             path = urllib.parse.urlparse(self.path).path
             if path in ("/health", "/healthz"):
                 return self._send(200, b"ok", "text/plain")
+            if path == "/debug":
+                info = {"build": APP_BUILD, "base_dir": BASE_DIR,
+                        "frames": frames_report(),
+                        "root_webp_files": len([f for f in os.listdir(BASE_DIR) if f.endswith(".webp")]),
+                        "root_entries": sorted(os.listdir(BASE_DIR))[:80]}
+                return self._json(200, info)
             if path in ("/", "/index.html"):
                 for cand in (os.path.join(BASE_DIR, "webapp", "index.html"),
                              os.path.join(BASE_DIR, "index.html")):
@@ -690,7 +697,7 @@ def start_server(port: int):
     t.start()
     log.info("Мини-приложение: сервер запущен на порту %s", port)
     try:
-        log.info("Рамки найдены (файлов в папке): %s", frames_report())
+        log.info("Сборка %s. Рамки найдены (файлов в папке): %s", APP_BUILD, frames_report())
     except Exception as e:
         log.warning("Не удалось проверить рамки: %r", e)
     return _server
