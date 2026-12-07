@@ -79,7 +79,7 @@ ADVENT = {
 }
 
 CARD_VERSION = "v2"
-APP_BUILD = "r5-frames-check"
+APP_BUILD = "r6-cache-bust"
 CARD_W, CARD_H = 384, 456
 FRAME_BOX = (48, 18)       # где лежит рамка 288x288 на карточке
 HOLE_R = 92                # радиус «дырки» в рамке (под портрет)
@@ -611,6 +611,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = f.read()
         except OSError:
             return self._send(404, b"not found", "text/plain")
+        if not data:  # пустые файлы не отдаём (и не кэшируем у клиента)
+            return self._send(404, b"empty file", "text/plain")
         ctype = STATIC_TYPES.get(os.path.splitext(path)[1].lower()) or mimetypes.guess_type(path)[0] or "application/octet-stream"
         self._send(200, data, ctype, {"Cache-Control": cache})
 
