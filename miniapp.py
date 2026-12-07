@@ -316,29 +316,31 @@ def _frame_roots():
     return [c for c in out if c and os.path.isdir(c)]
 
 
-def skin_dir(folder: str):
-    """Папка коллекции ищется во всех возможных местах (frames/, корень и т.д.)."""
+def find_frame(folder: str, fname: str):
+    """Ищет файл рамки где угодно: <корень>/<папка>/<файл> или просто <корень>/<файл>
+    (на случай, если файлы загрузили на GitHub россыпью, без папки)."""
     for r in _frame_roots():
-        d = os.path.join(r, folder)
-        if os.path.isdir(d):
-            return d
+        for p in (os.path.join(r, folder, fname), os.path.join(r, fname)):
+            if os.path.isfile(p):
+                return p
     return None
 
 
 def frames_root():
     for r in _frame_roots():
-        if os.path.isdir(os.path.join(r, SKINS[DEFAULT_SKIN]["folder"])):
+        if os.path.isdir(os.path.join(r, SKINS[DEFAULT_SKIN]["folder"])) or \
+           os.path.isfile(os.path.join(r, f"{SKINS[DEFAULT_SKIN]['prefix']}_level_01.webp")):
             return r
     return None
 
 
 def frames_report():
-    """Для логов: какие рамки найдены и сколько файлов в каждой."""
+    """Для логов: сколько из 13 файлов найдено для каждой рамки."""
     parts = []
-    for k, s in SKINS.items():
-        d = skin_dir(s["folder"])
-        n = len([f for f in os.listdir(d) if f.endswith(".webp")]) if d else 0
-        parts.append(f"{s['folder']}={n}")
+    for k, sk in SKINS.items():
+        n = sum(1 for i in range(1, FRAME_VARIANTS + 1)
+                if find_frame(sk["folder"], f"{sk['prefix']}_level_{i:02d}.webp"))
+        parts.append(f"{sk['folder']}={n}")
     return ", ".join(parts)
 
 
@@ -347,12 +349,10 @@ def frame_variant(level_idx: int) -> int:
 
 
 def frame_file(skin: str, level_idx: int):
-    s = SKINS.get(skin)
-    d = skin_dir(s["folder"]) if s else None
-    if not d:
+    sk = SKINS.get(skin)
+    if not sk:
         return None
-    p = os.path.join(d, f"{s['prefix']}_level_{frame_variant(level_idx):02d}.webp")
-    return p if os.path.isfile(p) else None
+    return find_frame(sk["folder"], f"{sk['prefix']}_level_{frame_variant(level_idx):02d}.webp")
 
 
 def have_frames() -> bool:
@@ -619,10 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, b"MOGG BOT is running", "text/plain")
             m = re.fullmatch(r"/frames/([A-Za-z0-9_]+)/([A-Za-z0-9_]+\.webp)", path)
             if m:
-                d = skin_dir(m.group(1))
-                if not d:
+                fp = find_frame(m.group(1), m.group(2))
+                if not fp:
                     return self._send(404, b"no frames", "text/plain")
-                return self._file(os.path.join(d, m.group(2)))
+                return self._file(fp)
             m = re.fullmatch(r"/levels/(\d{1,2})\.jpg", path)
             if m:
                 n = int(m.group(1))
