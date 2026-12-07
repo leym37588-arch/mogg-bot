@@ -78,7 +78,7 @@ ADVENT = {
     31: ("skin", "essence"),
 }
 
-CARD_VERSION = "v1"
+CARD_VERSION = "v2"
 CARD_W, CARD_H = 384, 456
 FRAME_BOX = (48, 18)       # где лежит рамка 288x288 на карточке
 HOLE_R = 92                # радиус «дырки» в рамке (под портрет)
