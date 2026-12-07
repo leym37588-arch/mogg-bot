@@ -306,17 +306,40 @@ def state(uid: int, user: dict) -> dict:
 
 
 # ============================================== GIF-карточка с рамкой ====
-def frames_root():
-    cands = [os.environ.get("FRAMES_DIR", "").strip(),
-             os.path.join(BASE_DIR, "frames"),
-             os.path.join(BASE_DIR, "webp_transparent"),
-             os.path.join(BASE_DIR, "ANIMATED_VIEW", "webp_transparent")]
-    for c in cands:
-        if c and os.path.isdir(c):
-            return c
-    if os.path.isdir(os.path.join(BASE_DIR, "01_ink")):  # папки коллекций лежат прямо в корне
-        return BASE_DIR
+def _frame_roots():
+    out = [os.environ.get("FRAMES_DIR", "").strip(),
+           os.path.join(BASE_DIR, "frames"),
+           os.path.join(BASE_DIR, "frames", "frames"),
+           os.path.join(BASE_DIR, "webp_transparent"),
+           os.path.join(BASE_DIR, "ANIMATED_VIEW", "webp_transparent"),
+           BASE_DIR]
+    return [c for c in out if c and os.path.isdir(c)]
+
+
+def skin_dir(folder: str):
+    """Папка коллекции ищется во всех возможных местах (frames/, корень и т.д.)."""
+    for r in _frame_roots():
+        d = os.path.join(r, folder)
+        if os.path.isdir(d):
+            return d
     return None
+
+
+def frames_root():
+    for r in _frame_roots():
+        if os.path.isdir(os.path.join(r, SKINS[DEFAULT_SKIN]["folder"])):
+            return r
+    return None
+
+
+def frames_report():
+    """Для логов: какие рамки найдены и сколько файлов в каждой."""
+    parts = []
+    for k, s in SKINS.items():
+        d = skin_dir(s["folder"])
+        n = len([f for f in os.listdir(d) if f.endswith(".webp")]) if d else 0
+        parts.append(f"{s['folder']}={n}")
+    return ", ".join(parts)
 
 
 def frame_variant(level_idx: int) -> int:
@@ -324,11 +347,11 @@ def frame_variant(level_idx: int) -> int:
 
 
 def frame_file(skin: str, level_idx: int):
-    root = frames_root()
     s = SKINS.get(skin)
-    if not root or not s:
+    d = skin_dir(s["folder"]) if s else None
+    if not d:
         return None
-    p = os.path.join(root, s["folder"], f"{s['prefix']}_level_{frame_variant(level_idx):02d}.webp")
+    p = os.path.join(d, f"{s['prefix']}_level_{frame_variant(level_idx):02d}.webp")
     return p if os.path.isfile(p) else None
 
 
@@ -596,10 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, b"MOGG BOT is running", "text/plain")
             m = re.fullmatch(r"/frames/([A-Za-z0-9_]+)/([A-Za-z0-9_]+\.webp)", path)
             if m:
-                root = frames_root()
-                if not root:
+                d = skin_dir(m.group(1))
+                if not d:
                     return self._send(404, b"no frames", "text/plain")
-                return self._file(os.path.join(root, m.group(1), m.group(2)))
+                return self._file(os.path.join(d, m.group(2)))
             m = re.fullmatch(r"/levels/(\d{1,2})\.jpg", path)
             if m:
                 n = int(m.group(1))
@@ -666,6 +689,10 @@ def start_server(port: int):
     t = threading.Thread(target=_server.serve_forever, name="mogg-http", daemon=True)
     t.start()
     log.info("Мини-приложение: сервер запущен на порту %s", port)
+    try:
+        log.info("Рамки найдены (файлов в папке): %s", frames_report())
+    except Exception as e:
+        log.warning("Не удалось проверить рамки: %r", e)
     return _server
 
 
