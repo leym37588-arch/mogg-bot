@@ -79,7 +79,7 @@ ADVENT = {
 }
 
 CARD_VERSION = "v2"
-APP_BUILD = "r6-cache-bust"
+APP_BUILD = "r9-keepalive"
 CARD_W, CARD_H = 384, 456
 FRAME_BOX = (48, 18)       # где лежит рамка 288x288 на карточке
 HOLE_R = 92                # радиус «дырки» в рамке (под портрет)
@@ -632,6 +632,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             path = urllib.parse.urlparse(self.path).path
+            ua = self.headers.get("User-Agent", "")
+            if "uptimerobot" in ua.lower():
+                log.info("Монитор UptimeRobot проверил сайт: %s %s", self.command, path)
             if path in ("/health", "/healthz"):
                 return self._send(200, b"ok", "text/plain")
             if path == "/debug":
@@ -712,11 +715,41 @@ class Handler(BaseHTTPRequestHandler):
 _server = None
 
 
+def _keepalive_loop(url: str, every: int = 240):
+    """Раз в 4 минуты заходит на собственный публичный адрес, чтобы платформа
+    видела входящий трафик и не усыпляла сервис. Отключить: KEEPALIVE=0."""
+    import urllib.request
+    time.sleep(30)
+    ok_logged = False
+    while True:
+        try:
+            req = urllib.request.Request(url.rstrip("/") + "/healthz",
+                                         headers={"User-Agent": "mogg-keepalive"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                if not ok_logged:
+                    log.info("Keepalive: публичный адрес отвечает (%s), дальше пишу только ошибки.", r.status)
+                    ok_logged = True
+        except Exception as e:
+            log.warning("Keepalive: не удалось зайти на %s: %r", url, e)
+            ok_logged = False
+        time.sleep(every)
+
+
+class QuietServer(ThreadingHTTPServer):
+    """Не засоряет лог обрывами соединения (проверки платформы, закрытие страницы)."""
+    def handle_error(self, request, client_address):
+        import sys
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def start_server(port: int):
     global _server
     if _server is not None:
         return _server
-    _server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    _server = QuietServer(("0.0.0.0", port), Handler)
     _server.daemon_threads = True
     t = threading.Thread(target=_server.serve_forever, name="mogg-http", daemon=True)
     t.start()
@@ -725,6 +758,9 @@ def start_server(port: int):
         log.info("Сборка %s. Рамки найдены (файлов в папке): %s", APP_BUILD, frames_report())
     except Exception as e:
         log.warning("Не удалось проверить рамки: %r", e)
+    url = os.environ.get("WEBAPP_URL", "").strip()
+    if url.startswith("https://") and os.environ.get("KEEPALIVE", "1") != "0":
+        threading.Thread(target=_keepalive_loop, args=(url,), name="mogg-keepalive", daemon=True).start()
     return _server
 
 
