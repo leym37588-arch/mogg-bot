@@ -204,7 +204,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 const skinBy = k => S.skins.find(s => s.key === k);
 const rar = k => S.rarities[k] || { name: '', color: '#9aa4b2' };
 const variant = lvl => Math.max(1, Math.min(lvl + 1, S.frame_variants));
-const frameUrl = (s, lvl) => `/frames/${s.folder}/${s.prefix}_level_${String(variant(lvl)).padStart(2, '0')}.webp`;
+const V = '5';
+const frameUrl = (s, lvl) => `/frames/${s.folder}/${s.prefix}_level_${String(variant(lvl)).padStart(2, '0')}.webp?v=${V}`;
 const curGroup = () => S.groups[selGroup] || null;
 const curLevel = () => { const g = curGroup(); return g ? g.level : 0; };
 
@@ -221,7 +222,7 @@ function renderAll() { renderProfile(); renderCases(); renderAdvent(); }
 
 /* ---------- профиль ---------- */
 function stageHTML(s, lvl, cls = 'stage') {
-  return `<div class="${cls}"><img class="portrait" src="/portrait/${Math.min(lvl, 13)}.png" alt=""><img class="frame" src="${frameUrl(s, lvl)}" alt=""></div>`;
+  return `<div class="${cls}"><img class="portrait" src="/portrait/${Math.min(lvl, 13)}.png?v=${V}" alt=""><img class="frame" src="${frameUrl(s, lvl)}" alt=""></div>`;
 }
 function renderProfile() {
   const g = curGroup(), lvl = curLevel(), eq = skinBy(S.equipped), col = rar(eq.rarity).color;
@@ -255,8 +256,8 @@ function renderProfile() {
 function skinTile(s) {
   const c = rar(s.rarity), lvl = curLevel(), isEq = s.key === S.equipped;
   const media = s.owned
-    ? `<img class="portrait" src="/portrait/${Math.min(lvl, 13)}.png" alt=""><img class="frame" src="${frameUrl(s, lvl)}" alt="">`
-    : `<img class="frame" src="/preview/${s.key}.png" alt="">`;
+    ? `<img class="portrait" src="/portrait/${Math.min(lvl, 13)}.png?v=${V}" alt=""><img class="frame" src="${frameUrl(s, lvl)}" alt="">`
+    : `<img class="frame" src="/preview/${s.key}.png?v=${V}" alt="">`;
   const badge = isEq ? `<span class="badge ok">✓ надета</span>` : (!s.owned ? `<span class="badge">🔒</span>` : '');
   return `<button class="tile ${isEq ? 'eq' : ''} ${s.owned ? '' : 'lock'}" style="--c:${c.color}" data-skin="${s.key}"><div class="mini">${media}</div>${badge}<div class="t">${esc(s.title)}</div><div class="r" style="color:${c.color}">${c.name}</div></button>`;
 }
@@ -279,7 +280,7 @@ function renderCases() {
     if (c.status !== 'open') return `<div class="card case soon"><div class="ribbon">SOON</div><div class="head"><div><h3>${esc(c.title)}</h3><div class="sub">Скоро в приложении</div></div></div><div class="fan"><span style="font-size:60px;align-self:center">🔒</span></div></div>`;
     const fan = c.items.slice().sort((a, b) => b.chance - a.chance).slice(0, 5).map((it, i, arr) => {
       const off = (i - (arr.length - 1) / 2) * 52, rot = (i - (arr.length - 1) / 2) * 7;
-      return `<img src="/preview/${it.skin}.png" alt="" style="transform:translateX(${off}px) rotate(${rot}deg);z-index:${10 - Math.abs(i - 2)}">`;
+      return `<img src="/preview/${it.skin}.png?v=${V}" alt="" style="transform:translateX(${off}px) rotate(${rot}deg);z-index:${10 - Math.abs(i - 2)}">`;
     }).join('');
     const canFree = c.free > 0, canBuy = S.balance >= c.price;
     return `<div class="card case"><div class="head"><div><h3>${esc(c.title)}</h3><div class="sub">${esc(c.subtitle)}</div></div><div class="chip gold">💰 ${fmt(S.balance)}</div></div>
@@ -296,7 +297,7 @@ function renderCases() {
 }
 function caseInfo(key) {
   const c = S.cases.find(x => x.key === key);
-  const rows = c.items.map(it => { const r = rar(it.rarity); return `<div class="drop" style="--c:${r.color}"><img src="/preview/${it.skin}.png" alt=""><b>${esc(it.title)}<br><span style="color:${r.color}">${r.name}</span></b><em>${it.chance}%</em></div>`; }).join('');
+  const rows = c.items.map(it => { const r = rar(it.rarity); return `<div class="drop" style="--c:${r.color}"><img src="/preview/${it.skin}.png?v=${V}" alt=""><b>${esc(it.title)}<br><span style="color:${r.color}">${r.name}</span></b><em>${it.chance}%</em></div>`; }).join('');
   sheet(`<h3>${esc(c.title)}</h3><p>Шансы выпадения. Если рамка уже есть, вернём часть цены в MOGG.</p><div class="drops">${rows}</div><div style="height:14px"></div><button class="btn alt" onclick="closeSheet()">Закрыть</button>`);
 }
 let opening = false;
@@ -307,7 +308,7 @@ async function startCase(key, free) {
   catch (e) { opening = false; toast(e.message); return; }
   S.balance = res.balance; S.cases.find(c => c.key === key).free = res.free;
   const sk = skinBy(res.skin); if (res.new) sk.owned = true;
-  const tiles = res.reel.map(k => { const s = skinBy(k); return `<div class="it" style="--c:${rar(s.rarity).color}"><img src="/preview/${k}.png" alt=""></div>`; }).join('');
+  const tiles = res.reel.map(k => { const s = skinBy(k); return `<div class="it" style="--c:${rar(s.rarity).color}"><img src="/preview/${k}.png?v=${V}" alt=""></div>`; }).join('');
   sheet(`<h3>Открываем кейс…</h3><p>Крутим рулетку</p><div id="roll"><div class="track" id="track">${tiles}</div></div><div style="height:6px"></div>`, true);
   const track = $('#track'), roll = $('#roll'), step = 114;
   const target = res.win_index * step + 52 - roll.clientWidth / 2 + (Math.random() * 56 - 28);
