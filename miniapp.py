@@ -79,7 +79,7 @@ ADVENT = {
 }
 
 CARD_VERSION = "v2"
-APP_BUILD = "r4-frames-anywhere"
+APP_BUILD = "r5-frames-check"
 CARD_W, CARD_H = 384, 456
 FRAME_BOX = (48, 18)       # где лежит рамка 288x288 на карточке
 HOLE_R = 92                # радиус «дырки» в рамке (под портрет)
@@ -333,6 +333,27 @@ def frames_root():
            os.path.isfile(os.path.join(r, f"{SKINS[DEFAULT_SKIN]['prefix']}_level_01.webp")):
             return r
     return None
+
+
+def frames_check():
+    """Проверка файлов: размер и открывается ли картинка. Возвращает список проблемных."""
+    bad, sizes = [], {}
+    for k, sk in SKINS.items():
+        for i in range(1, FRAME_VARIANTS + 1):
+            fn = f"{sk['prefix']}_level_{i:02d}.webp"
+            p = find_frame(sk["folder"], fn)
+            if not p:
+                bad.append(f"{fn}: НЕТ ФАЙЛА"); continue
+            size = os.path.getsize(p)
+            if k in ("gloomy_moon", "blood_web"):
+                sizes[fn] = size
+            try:
+                with Image.open(p) as im:
+                    im.seek(min(8, getattr(im, "n_frames", 1) - 1))
+                    im.convert("RGBA")
+            except Exception as e:
+                bad.append(f"{fn}: {size} байт, ошибка {type(e).__name__}: {str(e)[:60]}")
+    return bad, sizes
 
 
 def frames_report():
@@ -612,7 +633,9 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/health", "/healthz"):
                 return self._send(200, b"ok", "text/plain")
             if path == "/debug":
+                bad, sizes = frames_check()
                 info = {"build": APP_BUILD, "base_dir": BASE_DIR,
+                        "bad_frames": bad, "sizes_05_06": sizes,
                         "frames": frames_report(),
                         "root_webp_files": len([f for f in os.listdir(BASE_DIR) if f.endswith(".webp")]),
                         "root_entries": sorted(os.listdir(BASE_DIR))[:80]}
