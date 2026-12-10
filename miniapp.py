@@ -56,13 +56,51 @@ RARITIES = {
 DUP_REFUND = {"common": 100, "uncommon": 200, "rare": 350, "epic": 600, "mythic": 1000, "legendary": 2000, "exclusive": 1500, "base": 0}
 
 CASE_PRICE = 500
+ADMIN_USERNAMES = {"fafklaf"}                       # только этот ник видит вкладку «Управление»
+ADMIN_IDS = {int(x) for x in os.environ.get("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}
+
+# Новые коллекции рамок (frames/<ключ>/<ключ>_level_01..13.webp)
+def _add_sets(cat, rows):
+    for key, title, rarity in rows:
+        SKINS[key] = {"title": title, "folder": key, "prefix": key, "rarity": rarity, "cat": cat}
+
+_add_sets("games", [
+    ("g3_blocks", "Мир блоков", "common"), ("g6_capsule", "Капсулы", "uncommon"), ("g4_adventure", "Приключение", "rare"),
+    ("g5_neon", "Неон 2077", "epic"), ("g2_torn", "Рваное знамя", "mythic"), ("g1_immortal", "Бессмертный коготь", "legendary")])
+_add_sets("newyear", [
+    ("n1_garland", "Гирлянда", "common"), ("n4_candy", "Леденцы", "uncommon"), ("n2_wreath", "Венок", "rare"),
+    ("n6_baubles", "Ёлочные шары", "epic"), ("n5_frost", "Мороз", "mythic"), ("n3_santa", "Дед Мороз", "legendary")])
+_add_sets("holidays", [
+    ("h5_party", "Вечеринка", "common"), ("h4_flowers", "8 Марта", "uncommon"), ("h3_hearts", "Валентин", "rare"),
+    ("h2_ghosts", "Призраки", "epic"), ("h1_pumpkin", "Хэллоуин", "mythic"), ("h6_fireworks", "Салют", "legendary")])
+_add_sets("movies", [
+    ("m7_film", "Киноплёнка", "common"), ("m6_bioglow", "Биолюминесценция", "uncommon"), ("m3_wizard", "Магическая школа", "rare"),
+    ("m2_matrix", "Матрица", "epic"), ("m1_sabers", "Световые мечи", "mythic"), ("m5_cosmos", "Чёрная дыра", "mythic"),
+    ("m4_onering", "Кольцо с рунами", "legendary")])
+for _k in ("ink", "fire", "ice_miyabi", "essence", "gloomy_moon", "blood_web", "raccoon", "snow_leopard", "moon_wolf"):
+    SKINS[_k]["cat"] = "classic"
+
+CATEGORIES = [("classic", "Классика", "🗝"), ("games", "Игры", "🎮"), ("newyear", "Новый год", "🎄"),
+              ("holidays", "Праздники", "🎉"), ("movies", "Кино", "🎬")]
+
 # Кейсы. chance — проценты, в сумме 100.
 CASES = [
-    {"key": "first", "title": "Первая коллекция", "subtitle": "6 рамок: от обычной до легендарной", "price": CASE_PRICE, "status": "open",
+    {"key": "first", "cat": "classic", "title": "Первая коллекция", "subtitle": "6 рамок: от обычной до легендарной", "price": CASE_PRICE, "status": "open",
      "items": [("raccoon", 75), ("snow_leopard", 11), ("gloomy_moon", 7), ("blood_web", 4), ("ice_miyabi", 2), ("fire", 1)]},
-    {"key": "neon", "title": "Неон", "subtitle": "Скоро", "price": CASE_PRICE, "status": "soon", "items": []},
-    {"key": "gothic", "title": "Готика", "subtitle": "Скоро", "price": CASE_PRICE, "status": "soon", "items": []},
-    {"key": "space", "title": "Космос", "subtitle": "Скоро", "price": CASE_PRICE, "status": "soon", "items": []},
+    {"key": "games", "cat": "games", "title": "Игры", "subtitle": "6 рамок: когти, знамя, неон, блоки", "price": CASE_PRICE, "status": "open",
+     "items": [("g3_blocks", 45), ("g6_capsule", 25), ("g4_adventure", 15), ("g5_neon", 9), ("g2_torn", 5), ("g1_immortal", 1)]},
+    {"key": "dota", "cat": "games", "title": "Dota", "subtitle": "Бессмертный коготь и Рваное знамя", "price": 700, "status": "open",
+     "items": [("g2_torn", 85), ("g1_immortal", 15)]},
+    {"key": "newyear", "cat": "newyear", "title": "Новый год", "subtitle": "гирлянда, венок, Дед Мороз, мороз, шары", "price": CASE_PRICE, "status": "open",
+     "items": [("n1_garland", 45), ("n4_candy", 25), ("n2_wreath", 15), ("n6_baubles", 9), ("n5_frost", 5), ("n3_santa", 1)]},
+    {"key": "holidays", "cat": "holidays", "title": "Праздники", "subtitle": "Хэллоуин, Валентин, 8 Марта, салют", "price": CASE_PRICE, "status": "open",
+     "items": [("h5_party", 45), ("h4_flowers", 25), ("h3_hearts", 15), ("h2_ghosts", 9), ("h1_pumpkin", 5), ("h6_fireworks", 1)]},
+    {"key": "movies", "cat": "movies", "title": "Кино", "subtitle": "мечи, матрица, магия, кольцо, космос", "price": CASE_PRICE, "status": "open",
+     "items": [("m7_film", 40), ("m6_bioglow", 25), ("m3_wizard", 15), ("m2_matrix", 9), ("m1_sabers", 6), ("m5_cosmos", 4), ("m4_onering", 1)]},
+    # ежедневный кейс: бесплатно раз в сутки, выпадают только простые рамки (дубликат = монеты)
+    {"key": "daily", "cat": "daily", "title": "Ежедневный кейс", "subtitle": "бесплатно раз в сутки", "price": 0, "status": "open", "daily": True,
+     "items": [("raccoon", 22), ("snow_leopard", 12), ("g3_blocks", 14), ("g6_capsule", 10), ("n1_garland", 14), ("n4_candy", 8),
+               ("h5_party", 10), ("h4_flowers", 5), ("m7_film", 3), ("m6_bioglow", 2)]},
 ]
 CASES_BY_KEY = {c["key"]: c for c in CASES}
 
@@ -79,7 +117,7 @@ ADVENT = {
 }
 
 CARD_VERSION = "v2"
-APP_BUILD = "r9-keepalive"
+APP_BUILD = "r10-promo-games"
 CARD_W, CARD_H = 384, 456
 FRAME_BOX = (48, 18)       # где лежит рамка 288x288 на карточке
 HOLE_R = 92                # радиус «дырки» в рамке (под портрет)
@@ -111,6 +149,20 @@ def init_schema():
             PRIMARY KEY (user_id, day))""")
         B.db_exec("""CREATE TABLE IF NOT EXISTS gif_cache (
             key TEXT PRIMARY KEY, file_id TEXT NOT NULL)""")
+        B.db_exec("""CREATE TABLE IF NOT EXISTS promos (
+            code TEXT PRIMARY KEY, rewards TEXT NOT NULL, max_uses BIGINT NOT NULL DEFAULT 0, uses BIGINT NOT NULL DEFAULT 0,
+            expires_ts BIGINT NOT NULL DEFAULT 0, owner BIGINT NOT NULL DEFAULT 0, active BIGINT NOT NULL DEFAULT 1,
+            note TEXT NOT NULL DEFAULT '', created_ts BIGINT NOT NULL DEFAULT 0)""")
+        B.db_exec("""CREATE TABLE IF NOT EXISTS promo_uses (
+            code TEXT NOT NULL, user_id BIGINT NOT NULL, ts BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (code, user_id))""")
+        B.db_exec("""CREATE TABLE IF NOT EXISTS app_users (
+            user_id BIGINT PRIMARY KEY, username TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', seen_ts BIGINT NOT NULL DEFAULT 0)""")
+        B.db_exec("""CREATE TABLE IF NOT EXISTS daily_claims (user_id BIGINT PRIMARY KEY, day BIGINT NOT NULL)""")
+        B.db_exec("""CREATE TABLE IF NOT EXISTS task_progress (
+            user_id BIGINT NOT NULL, task TEXT NOT NULL, n BIGINT NOT NULL DEFAULT 0, claimed BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, task))""")
+        B.db_exec("""CREATE TABLE IF NOT EXISTS game_earn (
+            user_id BIGINT NOT NULL, day BIGINT NOT NULL, coins BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day))""")
     log.info("Мини-приложение: таблицы готовы.")
 
 
@@ -149,6 +201,19 @@ def equip_skin(uid: int, skin: str) -> bool:
 
 
 # ============================================================ кейсы ====
+def today_num() -> int:
+    return int((time.time() + B.tz * 3600) // 86400)
+
+
+def daily_available(uid: int) -> bool:
+    row = B.db_run("SELECT day FROM daily_claims WHERE user_id = ?", (uid,), "one")
+    return not row or int(row[0]) < today_num()
+
+
+def daily_next_in() -> int:
+    return int(86400 - ((time.time() + B.tz * 3600) % 86400))
+
+
 def free_cases(uid: int, case_key: str = "first") -> int:
     row = B.db_run("SELECT qty FROM cases_inv WHERE user_id = ? AND case_key = ?", (uid, case_key), "one")
     return int(row[0]) if row else 0
@@ -192,7 +257,12 @@ def open_case(uid: int, case_key: str, use_free: bool):
     if not case or case["status"] != "open":
         return {"error": "Этот кейс пока недоступен."}
     with _op_lock:
-        if use_free:
+        if case.get("daily"):
+            if not daily_available(uid):
+                return {"error": "Ежедневный кейс уже открыт. Приходи завтра."}
+            B.db_run("""INSERT INTO daily_claims (user_id, day) VALUES (?, ?)
+                        ON CONFLICT(user_id) DO UPDATE SET day = excluded.day""", (uid, today_num()))
+        elif use_free:
             if not use_free_case(uid, case_key):
                 return {"error": "У тебя нет бесплатных кейсов."}
         else:
@@ -273,6 +343,281 @@ def _reward_dict(kind, val):
     return {"kind": kind, "amount": int(val)}
 
 
+
+# ============================================================ пользователи / админ ====
+def record_user(user: dict) -> None:
+    """Запоминаем ник, чтобы админ мог выдавать по @username."""
+    try:
+        uid = int(user["id"]); un = (user.get("username") or "").lower(); nm = user.get("first_name") or ""
+        B.db_run("""INSERT INTO app_users (user_id, username, name, seen_ts) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET username = excluded.username, name = excluded.name, seen_ts = excluded.seen_ts""",
+                 (uid, un, nm, int(time.time())))
+    except Exception as e:
+        log.warning("record_user: %r", e)
+
+
+def is_admin(user: dict) -> bool:
+    return (user.get("username") or "").lower() in ADMIN_USERNAMES or int(user.get("id", 0)) in ADMIN_IDS
+
+
+def resolve_target(target: str):
+    t = (target or "").strip().lstrip("@").lower()
+    if not t:
+        return None
+    if t.isdigit():
+        return int(t)
+    row = B.db_run("SELECT user_id FROM app_users WHERE username = ?", (t,), "one")
+    return int(row[0]) if row else None
+
+
+# ============================================================ награды / промокоды ====
+CODE_RE = re.compile(r"[A-Z0-9_-]{3,32}")
+
+
+def grant(uid: int, rw: dict) -> list:
+    """Выдаёт набор наград {coins, cases:{key:qty}, skins:[..], aura}. Возвращает список строк для показа."""
+    out = []
+    with _op_lock:
+        coins = int(rw.get("coins") or 0)
+        if coins:
+            B.coins_add(uid, coins); out.append(f"💰 +{coins} MOGG")
+        for ck, qty in (rw.get("cases") or {}).items():
+            qty = int(qty)
+            if ck in CASES_BY_KEY and qty > 0 and not CASES_BY_KEY[ck].get("daily"):
+                add_free_cases(uid, ck, qty); out.append(f"🎁 кейс «{CASES_BY_KEY[ck]['title']}» ×{qty}")
+        for sk in rw.get("skins") or []:
+            if sk in SKINS:
+                if give_skin(uid, sk):
+                    out.append(f"🖼 рамка «{SKINS[sk]['title']}»")
+                else:
+                    refund = DUP_REFUND.get(SKINS[sk]["rarity"], 0)
+                    if refund:
+                        B.coins_add(uid, refund)
+                    out.append(f"🖼 «{SKINS[sk]['title']}» уже была: +{refund} MOGG")
+        aura = int(rw.get("aura") or 0)
+        if aura:
+            out.append(grant_aura(uid, aura, rw.get("chat_id")))
+    return out
+
+
+def grant_aura(uid: int, amount: int, chat_id=None) -> str:
+    fn = getattr(B, "lux_add", None)
+    if not fn:
+        return "✨ аура: функция lux_add не подключена в main.py"
+    try:
+        if not chat_id:
+            groups = B.user_groups(uid)
+            best = None
+            for cid, _t in groups:
+                row = B.lux_get(cid, uid); pts = row[0] if row else 0
+                if best is None or pts > best[1]:
+                    best = (cid, pts)
+            if not best:
+                return "✨ аура: у игрока нет общих групп с ботом"
+            chat_id = best[0]
+        fn(int(chat_id), uid, int(amount))
+        return f"✨ аура +{amount}"
+    except Exception as e:
+        log.warning("grant_aura: %r", e)
+        return "✨ аура: не удалось выдать"
+
+
+def _promo_row(code: str):
+    return B.db_run("SELECT code, rewards, max_uses, uses, expires_ts, owner, active, note, created_ts FROM promos WHERE code = ?", (code,), "one")
+
+
+def promo_dict(r) -> dict:
+    return {"code": r[0], "rewards": json.loads(r[1] or "{}"), "max_uses": int(r[2]), "uses": int(r[3]), "expires_ts": int(r[4]),
+            "owner": int(r[5]), "active": bool(r[6]), "note": r[7], "created_ts": int(r[8])}
+
+
+def make_code(n: int = 8) -> str:
+    return "".join(_rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(n))
+
+
+def clean_rewards(body: dict) -> dict:
+    rw = {}
+    if int(body.get("coins") or 0) > 0:
+        rw["coins"] = min(int(body["coins"]), 10_000_000)
+    cs = {k: min(int(v), 1000) for k, v in (body.get("cases") or {}).items() if k in CASES_BY_KEY and int(v or 0) > 0 and not CASES_BY_KEY[k].get("daily")}
+    if cs:
+        rw["cases"] = cs
+    sk = [k for k in (body.get("skins") or []) if k in SKINS]
+    if sk:
+        rw["skins"] = sk
+    if int(body.get("aura") or 0) > 0:
+        rw["aura"] = min(int(body["aura"]), 10_000_000)
+    return rw
+
+
+def promo_create(body: dict, by: int, owner: int = 0, code: str = ""):
+    rw = clean_rewards(body)
+    if not rw:
+        return {"error": "Выбери хотя бы одну награду."}
+    code = (code or str(body.get("code") or "")).strip().upper() or make_code()
+    if not CODE_RE.fullmatch(code):
+        return {"error": "Код: 3–32 символа, A–Z, цифры, - и _."}
+    hours = float(body.get("hours") or 0)
+    exp = int(time.time() + hours * 3600) if hours > 0 else 0
+    with _op_lock:
+        if _promo_row(code):
+            return {"error": "Такой код уже существует."}
+        B.db_run("INSERT INTO promos (code, rewards, max_uses, uses, expires_ts, owner, active, note, created_ts) VALUES (?, ?, ?, 0, ?, ?, 1, ?, ?)",
+                 (code, json.dumps(rw, ensure_ascii=False), max(0, int(body.get("max_uses") or 0)), exp, owner,
+                  str(body.get("note") or "")[:80], int(time.time())))
+    return {"ok": True, "code": code, "rewards": rw, "expires_ts": exp}
+
+
+def promo_redeem(uid: int, code: str):
+    code = (code or "").strip().upper()
+    if not CODE_RE.fullmatch(code):
+        return {"error": "Неверный формат кода."}
+    with _op_lock:
+        r = _promo_row(code)
+        if not r:
+            return {"error": "Такого промокода нет."}
+        pr = promo_dict(r)
+        if not pr["active"]:
+            return {"error": "Промокод отключён."}
+        if pr["expires_ts"] and time.time() > pr["expires_ts"]:
+            return {"error": "Срок действия промокода истёк."}
+        if pr["owner"] and pr["owner"] != uid:
+            return {"error": "Этот промокод выдан другому игроку."}
+        if pr["max_uses"] and pr["uses"] >= pr["max_uses"]:
+            return {"error": "Промокод закончился."}
+        if B.db_run("SELECT 1 FROM promo_uses WHERE code = ? AND user_id = ?", (code, uid), "one"):
+            return {"error": "Ты уже активировал этот промокод."}
+        B.db_run("INSERT INTO promo_uses (code, user_id, ts) VALUES (?, ?, ?) ON CONFLICT(code, user_id) DO NOTHING", (code, uid, int(time.time())))
+        B.db_run("UPDATE promos SET uses = uses + 1 WHERE code = ?", (code,))
+        got = grant(uid, pr["rewards"])
+    return {"ok": True, "got": got, "balance": B.coins_get(uid)}
+
+
+def promos_list() -> list:
+    rows = B.db_run("SELECT code, rewards, max_uses, uses, expires_ts, owner, active, note, created_ts FROM promos ORDER BY created_ts DESC", (), "all")
+    return [promo_dict(r) for r in rows[:100]]
+
+
+def admin_give(body: dict):
+    uid = resolve_target(str(body.get("target", "")))
+    if not uid:
+        return {"error": "Игрок не найден. Нужен числовой ID или @ник того, кто открывал приложение/писал боту."}
+    rw = clean_rewards({"coins": body.get("coins"), "aura": body.get("aura"),
+                        "cases": {body.get("case"): body.get("case_qty") or 1} if body.get("case") else {},
+                        "skins": [body.get("skin")] if body.get("skin") else []})
+    if not rw:
+        return {"error": "Выбери, что выдать."}
+    if body.get("chat_id"):
+        rw["chat_id"] = body["chat_id"]
+    return {"ok": True, "uid": uid, "got": grant(uid, rw)}
+
+
+# ============================================================ задания ====
+TASKS = [
+    {"key": "cmds50", "title": "Использовать 50 команд бота", "goal": 50, "reward": {"coins": 500}},
+]
+TASKS_BY_KEY = {t["key"]: t for t in TASKS}
+
+
+def _task_row(uid, key):
+    r = B.db_run("SELECT n, claimed FROM task_progress WHERE user_id = ? AND task = ?", (uid, key), "one")
+    return (int(r[0]), bool(r[1])) if r else (0, False)
+
+
+def task_count_command(uid: int):
+    """Вызывается на каждую команду бота (см. extras.py). Возвращает промокод, если задание только что выполнено."""
+    t = TASKS_BY_KEY["cmds50"]
+    with _op_lock:
+        n, claimed = _task_row(uid, t["key"])
+        if claimed:
+            return None
+        n += 1
+        B.db_run("""INSERT INTO task_progress (user_id, task, n, claimed) VALUES (?, ?, ?, 0)
+                    ON CONFLICT(user_id, task) DO UPDATE SET n = excluded.n""", (uid, t["key"], n))
+        if n >= t["goal"]:
+            return task_finish(uid, t)
+    return None
+
+
+def task_finish(uid: int, t: dict):
+    B.db_run("UPDATE task_progress SET claimed = 1 WHERE user_id = ? AND task = ?", (uid, t["key"]))
+    res = promo_create(t["reward"], by=0, owner=uid, code="TASK-" + make_code(6))
+    return res.get("code")
+
+
+def tasks_view(uid: int) -> list:
+    out = []
+    for t in TASKS:
+        n, claimed = _task_row(uid, t["key"])
+        item = {"key": t["key"], "title": t["title"], "goal": t["goal"], "n": min(n, t["goal"]), "reward": t["reward"], "done": claimed}
+        if claimed:  # показываем уже выданный промокод
+            rows = B.db_run("SELECT code FROM promos WHERE owner = ? ORDER BY created_ts DESC", (uid,), "all")
+            item["code"] = next((r[0] for r in rows if r[0].startswith("TASK-")), None)
+        out.append(item)
+    return out
+
+
+# ============================================================ мини-игры ====
+GAMES = {
+    # score -> монеты; rate — максимум очков в секунду (защита от накрутки); cap — максимум монет за заход
+    "snake":    {"title": "Змейка",      "icon": "🐍", "per": 3,  "rate": 2.5, "cap": 150, "min_s": 5},
+    "tetris":   {"title": "Тетрис",      "icon": "🧱", "per": 8,  "rate": 0.6, "cap": 240, "min_s": 10},
+    "arena":    {"title": "Арена: True Adam", "icon": "⚔️", "per": 2, "rate": 6, "cap": 700, "min_s": 20, "win_bonus": 200},
+    "reaction": {"title": "Реакция",     "icon": "⚡", "per": 1,  "rate": 100, "cap": 120, "min_s": 5},
+    "memory":   {"title": "Мемори",      "icon": "🃏", "per": 1,  "rate": 100, "cap": 100, "min_s": 10},
+}
+GAMES_DAILY_CAP = 2500
+_sessions = {}
+
+
+def game_earned(uid: int) -> int:
+    r = B.db_run("SELECT coins FROM game_earn WHERE user_id = ? AND day = ?", (uid, today_num()), "one")
+    return int(r[0]) if r else 0
+
+
+def game_start(uid: int, game: str):
+    if game not in GAMES:
+        return {"error": "Нет такой игры."}
+    now = time.time()
+    for k in [k for k, v in _sessions.items() if now - v[2] > 3600]:
+        _sessions.pop(k, None)
+    sid = make_code(16)
+    _sessions[sid] = (uid, game, now)
+    return {"sid": sid, "earned": game_earned(uid), "cap": GAMES_DAILY_CAP}
+
+
+def game_finish(uid: int, sid: str, score: int, win: bool = False):
+    sess = _sessions.pop(sid, None)
+    if not sess or sess[0] != uid:
+        return {"error": "Игровая сессия не найдена."}
+    g = GAMES[sess[1]]; el = time.time() - sess[2]
+    score = max(0, int(score))
+    if el < g["min_s"] or score > el * g["rate"] + 3:
+        return {"ok": True, "coins": 0, "note": "Результат не засчитан (слишком быстро).", "balance": B.coins_get(uid), "earned": game_earned(uid), "cap": GAMES_DAILY_CAP}
+    if sess[1] == "memory":
+        coins = max(0, 100 - int(el) * 1) if score else 0           # score=1 — собрал все пары; чем быстрее, тем больше
+    elif sess[1] == "reaction":
+        coins = min(g["cap"], max(0, score))                        # score = сумма очков за 5 раундов (посчитана на клиенте)
+    else:
+        coins = score * g["per"] + (g.get("win_bonus", 0) if win else 0)
+    coins = min(coins, g["cap"] + g.get("win_bonus", 0))
+    with _op_lock:
+        left = max(0, GAMES_DAILY_CAP - game_earned(uid))
+        coins = min(coins, left)
+        if coins > 0:
+            B.coins_add(uid, coins)
+            B.db_run("""INSERT INTO game_earn (user_id, day, coins) VALUES (?, ?, ?)
+                        ON CONFLICT(user_id, day) DO UPDATE SET coins = game_earn.coins + excluded.coins""", (uid, today_num(), coins))
+    return {"ok": True, "coins": coins, "balance": B.coins_get(uid), "earned": game_earned(uid), "cap": GAMES_DAILY_CAP,
+            "note": "Дневной лимит монет за игры достигнут." if left <= 0 else ""}
+
+
+# ============================================================ /капча ====
+def captcha_coins(seconds: float) -> int:
+    """Награда за капчу (как в main.py): до 5 с = 100, дальше −5 за секунду, минимум 10."""
+    return max(10, 100 - int(max(0.0, seconds - 5.0)) * 5)
+
+
 # ============================================================ состояние ====
 def level_name(idx: int) -> str:
     return B.LEVELS[min(idx, len(B.LEVELS) - 1)]
@@ -292,18 +637,25 @@ def state(uid: int, user: dict) -> dict:
     skins = []
     for key, s in SKINS.items():
         src = "default" if key == DEFAULT_SKIN else ("case" if any(key == k for c in CASES for k, _ in c["items"]) else "advent")
+        dropc = next((c["title"] for c in CASES if not c.get("daily") and any(key == k for k, _ in c["items"])), "")
         skins.append({"key": key, "title": s["title"], "rarity": s["rarity"], "owned": key in owned, "source": src,
-                      "folder": s["folder"], "prefix": s["prefix"]})
+                      "folder": s["folder"], "prefix": s["prefix"], "cat": s.get("cat", "classic"), "drop_case": dropc})
     cases = []
     for c in CASES:
         cases.append({"key": c["key"], "title": c["title"], "subtitle": c["subtitle"], "price": c["price"], "status": c["status"],
-                      "free": free_cases(uid, c["key"]),
+                      "cat": c.get("cat", "classic"), "daily": bool(c.get("daily")),
+                      "free": 0 if c.get("daily") else free_cases(uid, c["key"]),
                       "items": [{"skin": k, "chance": ch, "title": SKINS[k]["title"], "rarity": SKINS[k]["rarity"]} for k, ch in c["items"]]})
     return {"user": {"id": uid, "name": user.get("first_name") or user.get("username") or "Игрок", "username": user.get("username")},
             "balance": B.coins_get(uid), "equipped": equipped_skin(uid), "groups": groups, "skins": skins,
             "rarities": {k: {"name": n, "color": c} for k, (n, c) in RARITIES.items()},
             "cases": cases, "advent": advent_view(uid), "levels": [level_name(i) for i in range(B.secret_idx)],
-            "frame_variants": FRAME_VARIANTS, "case_price": CASE_PRICE}
+            "frame_variants": FRAME_VARIANTS, "case_price": CASE_PRICE,
+            "categories": [{"key": k, "title": t, "icon": i} for k, t, i in CATEGORIES],
+            "daily": {"available": daily_available(uid), "next_in": daily_next_in()},
+            "is_admin": is_admin(user), "tasks": tasks_view(uid),
+            "games": {k: {"title": g["title"], "icon": g["icon"]} for k, g in GAMES.items()},
+            "game_earned": game_earned(uid), "game_cap": GAMES_DAILY_CAP}
 
 
 # ============================================== GIF-карточка с рамкой ====
@@ -623,6 +975,7 @@ class Handler(BaseHTTPRequestHandler):
         if not u:
             self._json(401, {"error": "Открой приложение из Telegram."})
             return None
+        record_user(u)
         return u
 
     # ---- маршруты
@@ -652,6 +1005,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._file(cand, "no-cache")
                 # файла нет — всё равно отвечаем 200, чтобы health check не падал
                 return self._send(200, b"MOGG BOT is running", "text/plain")
+            if path == "/games.js":
+                return self._file(os.path.join(BASE_DIR, "games.js"), "no-cache")
             m = re.fullmatch(r"/frames/([A-Za-z0-9_]+)/([A-Za-z0-9_]+\.webp)", path)
             if m:
                 fp = find_frame(m.group(1), m.group(2))
@@ -668,13 +1023,13 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/portrait/(\d{1,2})\.png", path)
             if m and int(m.group(1)) < 14:
                 return self._send(200, portrait_png(int(m.group(1))), "image/png", {"Cache-Control": "public, max-age=86400"})
-            m = re.fullmatch(r"/preview/([a-z_]+)\.png", path)
+            m = re.fullmatch(r"/preview/([a-z0-9_]+)\.png", path)
             if m and m.group(1) in SKINS:
                 data = preview_png(m.group(1))
                 if not data:
                     return self._send(404, b"no preview", "text/plain")
                 return self._send(200, data, "image/png", {"Cache-Control": "public, max-age=86400"})
-            m = re.fullmatch(r"/card/([a-z_]+)/(\d{1,2})\.gif", path)
+            m = re.fullmatch(r"/card/([a-z0-9_]+)/(\d{1,2})\.gif", path)
             if m and m.group(1) in SKINS and int(m.group(2)) < 14:
                 p = render_card(m.group(1), int(m.group(2)))
                 return self._file(p) if p else self._send(404, b"no card", "text/plain")
@@ -682,6 +1037,13 @@ class Handler(BaseHTTPRequestHandler):
                 u = self._user()
                 if u:
                     self._json(200, state(int(u["id"]), u))
+                return
+            if path == "/api/admin/promos":
+                u = self._user()
+                if u:
+                    if not is_admin(u):
+                        return self._json(403, {"error": "Нет доступа."})
+                    self._json(200, {"promos": promos_list()})
                 return
             self._send(404, b"not found", "text/plain")
         except Exception as e:
@@ -705,6 +1067,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400 if "error" in res else 200, res)
             if path == "/api/advent/claim":
                 res = advent_claim(uid, int(body.get("day", 0)))
+                return self._json(400 if "error" in res else 200, res)
+            if path == "/api/promo/redeem":
+                res = promo_redeem(uid, str(body.get("code", "")))
+                return self._json(400 if "error" in res else 200, res)
+            if path == "/api/game/start":
+                res = game_start(uid, str(body.get("game", "")))
+                return self._json(400 if "error" in res else 200, res)
+            if path == "/api/game/finish":
+                res = game_finish(uid, str(body.get("sid", "")), int(body.get("score", 0)), bool(body.get("win")))
+                return self._json(400 if "error" in res else 200, res)
+            if path.startswith("/api/admin/"):
+                if not is_admin(u):
+                    return self._json(403, {"error": "Нет доступа."})
+                if path == "/api/admin/promo/create":
+                    res = promo_create(body, uid)
+                elif path == "/api/admin/promo/toggle":
+                    r = _promo_row(str(body.get("code", "")).upper())
+                    if not r:
+                        res = {"error": "Нет такого кода."}
+                    else:
+                        B.db_run("UPDATE promos SET active = ? WHERE code = ?", (0 if r[6] else 1, r[0])); res = {"ok": True}
+                elif path == "/api/admin/promo/delete":
+                    B.db_run("DELETE FROM promos WHERE code = ?", (str(body.get("code", "")).upper(),)); res = {"ok": True}
+                elif path == "/api/admin/give":
+                    res = admin_give(body)
+                else:
+                    return self._send(404, b"not found", "text/plain")
                 return self._json(400 if "error" in res else 200, res)
             self._send(404, b"not found", "text/plain")
         except Exception as e:
