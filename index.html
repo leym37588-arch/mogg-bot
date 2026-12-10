@@ -118,12 +118,12 @@ h2 small{letter-spacing:0;text-transform:none;font-weight:600;font-size:12px}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,194,60,.45)}50%{box-shadow:0 0 0 8px rgba(255,194,60,0)}}
 
 /* нижнее меню */
-#nav{position:fixed;left:14px;right:14px;bottom:calc(12px + var(--safe-b));z-index:20;height:66px;border-radius:24px;background:rgba(16,18,26,.72);border:1px solid var(--line);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);display:grid;grid-template-columns:repeat(3,1fr);padding:6px;box-shadow:0 18px 40px -12px rgba(0,0,0,.7)}
-#nav button{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11.5px;font-weight:700;color:var(--muted);transition:color .3s}
-#nav button span{font-size:21px;transition:transform .35s cubic-bezier(.2,.9,.3,1.4)}
+#nav{position:fixed;left:14px;right:14px;bottom:calc(12px + var(--safe-b));z-index:20;height:66px;border-radius:24px;background:rgba(16,18,26,.72);border:1px solid var(--line);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);display:grid;grid-template-columns:repeat(var(--n,3),1fr);padding:6px;box-shadow:0 18px 40px -12px rgba(0,0,0,.7)}
+#nav button{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.5px;font-weight:700;color:var(--muted);transition:color .3s}
+#nav button span{font-size:20px;transition:transform .35s cubic-bezier(.2,.9,.3,1.4)}
 #nav button.on{color:#fff}
 #nav button.on span{transform:translateY(-1px) scale(1.18)}
-#pill{position:absolute;top:6px;bottom:6px;left:6px;width:calc((100% - 12px)/3);border-radius:18px;background:linear-gradient(135deg,rgba(124,92,255,.55),rgba(34,211,238,.28));border:1px solid rgba(255,255,255,.14);transition:transform .45s cubic-bezier(.3,.9,.25,1);transform:translateX(calc(var(--i,0)*100%))}
+#pill{position:absolute;top:6px;bottom:6px;left:6px;width:calc((100% - 12px)/var(--n,3));border-radius:18px;background:linear-gradient(135deg,rgba(124,92,255,.55),rgba(34,211,238,.28));border:1px solid rgba(255,255,255,.14);transition:transform .45s cubic-bezier(.3,.9,.25,1);transform:translateX(calc(var(--i,0)*100%))}
 
 /* шторка и всплывашки */
 #shade{position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);opacity:0;pointer-events:none;transition:opacity .35s;z-index:40}
@@ -156,6 +156,22 @@ h2 small{letter-spacing:0;text-transform:none;font-weight:600;font-size:12px}
 #toast.on{transform:translate(-50%,0)}
 .spin{width:38px;height:38px;border-radius:50%;border:3px solid rgba(255,255,255,.15);border-top-color:var(--a2);animation:rot .8s linear infinite;margin:90px auto}
 @keyframes rot{to{transform:rotate(360deg)}}
+.cats{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+.cats::-webkit-scrollbar{display:none}
+.cat{flex:0 0 auto;padding:8px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-weight:700;font-size:13.5px}
+.cat.on{background:linear-gradient(120deg,rgba(124,92,255,.55),rgba(34,211,238,.3));border-color:rgba(255,255,255,.25)}
+.daily{border-color:var(--gold);background:linear-gradient(160deg,rgba(255,194,60,.16),rgba(255,122,69,.07))}
+.inp{width:100%;padding:13px 14px;border-radius:14px;background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--text);font:inherit;font-size:15px;outline:none;margin-top:8px}
+.inp:focus{border-color:var(--a1)}
+.lbl{font-size:12px;color:var(--muted);font-weight:700;margin:12px 2px 0;display:block}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pbox{padding:14px;margin-bottom:12px}
+.pbox .code{font-family:ui-monospace,Menlo,monospace;font-weight:900;font-size:16px;letter-spacing:.06em}
+.pbox .meta{font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.45}
+.mini-btn{padding:8px 12px;border-radius:11px;background:rgba(255,255,255,.1);font-weight:700;font-size:13px;margin:8px 8px 0 0}
+.mini-btn.red{background:rgba(255,77,109,.25)}
+.prog{height:8px;border-radius:99px;background:rgba(255,255,255,.09);overflow:hidden;margin-top:10px}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--a1),var(--a2))}
 .err{padding:40px 20px;text-align:center;color:var(--muted);line-height:1.5}
 </style>
 </head>
@@ -166,12 +182,18 @@ h2 small{letter-spacing:0;text-transform:none;font-weight:600;font-size:12px}
     <section class="tab active" id="tab-profile"><div class="spin"></div></section>
     <section class="tab" id="tab-cases"></section>
     <section class="tab" id="tab-advent"></section>
+    <section class="tab" id="tab-games"></section>
+    <section class="tab" id="tab-promo"></section>
+    <section class="tab" id="tab-admin"></section>
   </div>
   <nav id="nav">
     <div id="pill"></div>
     <button class="on" data-tab="profile"><span>👤</span>Профиль</button>
     <button data-tab="cases"><span>🎁</span>Кейсы</button>
     <button data-tab="advent"><span>🎄</span>Адвент</button>
+    <button data-tab="games"><span>🎮</span>Игры</button>
+    <button data-tab="promo"><span>🏷</span>Промо</button>
+    <button data-tab="admin" id="navAdmin" style="display:none"><span>🛠</span>Админ</button>
   </nav>
 </div>
 <div id="shade"></div>
@@ -204,7 +226,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 const skinBy = k => S.skins.find(s => s.key === k);
 const rar = k => S.rarities[k] || { name: '', color: '#9aa4b2' };
 const variant = lvl => Math.max(1, Math.min(lvl + 1, S.frame_variants));
-const V = '5';
+const V = '6';
 const frameUrl = (s, lvl) => `/frames/${s.folder}/${s.prefix}_level_${String(variant(lvl)).padStart(2, '0')}.webp?v=${V}`;
 const curGroup = () => S.groups[selGroup] || null;
 const curLevel = () => { const g = curGroup(); return g ? g.level : 0; };
@@ -218,7 +240,13 @@ async function load() {
   }
   renderAll();
 }
-function renderAll() { renderProfile(); renderCases(); renderAdvent(); }
+function renderAll() {
+  renderProfile(); renderCases(); renderAdvent(); renderGames(); renderPromo();
+  const adm = !!S.is_admin; $('#navAdmin').style.display = adm ? '' : 'none';
+  const n = adm ? 6 : 5; $('#nav').style.setProperty('--n', n); $('#pill').style.setProperty('--n', n);
+  if (adm) renderAdmin();
+}
+const freeTotal = () => S.cases.reduce((a, c) => a + (c.free || 0), 0);
 
 /* ---------- профиль ---------- */
 function stageHTML(s, lvl, cls = 'stage') {
@@ -244,7 +272,7 @@ function renderProfile() {
       <div class="name">${esc(S.user.name)}</div>
       <div class="lvl">Уровень <b>${lvl + 1}</b> · ${esc(g ? g.level_name : S.levels[0])}</div>
       ${prog}${hint}
-      <div class="chips"><div class="chip gold">💰 ${fmt(S.balance)} MOGG</div>${S.cases[0].free ? `<div class="chip">🎁 ${S.cases[0].free} беспл.</div>` : ''}<div class="chip" style="color:${col}">${esc(eq.title)}</div></div>
+      <div class="chips"><div class="chip gold">💰 ${fmt(S.balance)} MOGG</div>${freeTotal() ? `<div class="chip">🎁 ${freeTotal()} беспл.</div>` : ''}<div class="chip" style="color:${col}">${esc(eq.title)}</div></div>
     </div>
     <h2>Совместные группы <small>${S.groups.length}</small></h2>${groups}
     <h2>Коллекция рамок <small>${owned} из ${S.skins.length}</small></h2>
@@ -264,8 +292,8 @@ function skinTile(s) {
 async function onSkin(key) {
   const s = skinBy(key);
   if (!s.owned) {
-    const src = s.source === 'case' ? 'Выпадает из кейса «Первая коллекция».' : s.source === 'advent' ? 'Награда адвент-календаря.' : '';
-    let chance = ''; const it = S.cases[0].items.find(i => i.skin === key); if (it) chance = ` Шанс выпадения: <b>${it.chance}%</b>.`;
+    const src = s.source === 'case' ? `Выпадает из кейса «${esc(s.drop_case)}».` : s.source === 'advent' ? 'Награда адвент-календаря.' : '';
+    let chance = ''; const dc = S.cases.find(c => !c.daily && c.items.some(i => i.skin === key)); const it = dc && dc.items.find(i => i.skin === key); if (it) chance = ` Шанс выпадения: <b>${it.chance}%</b>.`;
     sheet(`<h3>${esc(s.title)}</h3>${stageHTML(s, curLevel(), 'prize-stage').replace('class="prize-stage"', `class="prize-stage" style="--c:${rar(s.rarity).color}"`)}<p><span class="rar" style="--c:${rar(s.rarity).color}">${rar(s.rarity).name}</span></p><p>${src}${chance}</p><button class="btn alt" onclick="closeSheet()">Понятно</button>`);
     return;
   }
@@ -275,24 +303,38 @@ async function onSkin(key) {
 }
 
 /* ---------- кейсы ---------- */
-function renderCases() {
-  const items = S.cases.map(c => {
-    if (c.status !== 'open') return `<div class="card case soon"><div class="ribbon">SOON</div><div class="head"><div><h3>${esc(c.title)}</h3><div class="sub">Скоро в приложении</div></div></div><div class="fan"><span style="font-size:60px;align-self:center">🔒</span></div></div>`;
-    const fan = c.items.slice().sort((a, b) => b.chance - a.chance).slice(0, 5).map((it, i, arr) => {
-      const off = (i - (arr.length - 1) / 2) * 52, rot = (i - (arr.length - 1) / 2) * 7;
-      return `<img src="/preview/${it.skin}.png?v=${V}" alt="" style="transform:translateX(${off}px) rotate(${rot}deg);z-index:${10 - Math.abs(i - 2)}">`;
-    }).join('');
-    const canFree = c.free > 0, canBuy = S.balance >= c.price;
-    return `<div class="card case"><div class="head"><div><h3>${esc(c.title)}</h3><div class="sub">${esc(c.subtitle)}</div></div><div class="chip gold">💰 ${fmt(S.balance)}</div></div>
-      <div class="fan">${fan}</div>
-      <button class="btn" data-open="${c.key}" ${canBuy ? '' : 'disabled'}>Открыть · ${fmt(c.price)} MOGG</button>
-      ${canFree ? `<div class="row2"><button class="btn alt" data-free="${c.key}">🎁 Открыть бесплатно (${c.free})</button></div>` : ''}
-      ${!canBuy && !canFree ? `<div class="hint" style="text-align:center">Не хватает MOGG. Выигрывай в играх в группе и забирай награды в календаре.</div>` : ''}
-      <div class="row2"><button class="btn alt" data-info="${c.key}">Что внутри и шансы</button></div></div>`;
+let catSel = 'all';
+const fmtT = sec => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60); return `${h} ч ${m} мин`; };
+function caseCard(c) {
+  const fan = c.items.slice().sort((a, b) => b.chance - a.chance).slice(0, 5).map((it, i, arr) => {
+    const off = (i - (arr.length - 1) / 2) * 52, rot = (i - (arr.length - 1) / 2) * 7;
+    return `<img src="/preview/${it.skin}.png?v=${V}" alt="" style="transform:translateX(${off}px) rotate(${rot}deg);z-index:${10 - Math.abs(i - 2)}">`;
   }).join('');
-  $('#tab-cases').innerHTML = `<h2 style="margin-top:6px">Кейсы <small>коллекции рамок</small></h2>${items}`;
+  if (c.daily) {
+    const ok = S.daily.available;
+    return `<div class="card case daily"><div class="head"><div><h3>🎁 ${esc(c.title)}</h3><div class="sub">${ok ? 'Бесплатно, доступен сейчас' : 'Следующий через ' + fmtT(S.daily.next_in)}</div></div></div>
+      <div class="fan">${fan}</div>
+      <button class="btn" data-daily="${c.key}" ${ok ? '' : 'disabled'}>${ok ? 'Открыть бесплатно' : 'Приходи завтра'}</button>
+      <div class="row2"><button class="btn alt" data-info="${c.key}">Что внутри и шансы</button></div></div>`;
+  }
+  const canFree = c.free > 0, canBuy = S.balance >= c.price;
+  return `<div class="card case"><div class="head"><div><h3>${esc(c.title)}</h3><div class="sub">${esc(c.subtitle)}</div></div><div class="chip gold">💰 ${fmt(S.balance)}</div></div>
+    <div class="fan">${fan}</div>
+    <button class="btn" data-open="${c.key}" ${canBuy ? '' : 'disabled'}>Открыть · ${fmt(c.price)} MOGG</button>
+    ${canFree ? `<div class="row2"><button class="btn alt" data-free="${c.key}">🎁 Открыть бесплатно (${c.free})</button></div>` : ''}
+    ${!canBuy && !canFree ? `<div class="hint" style="text-align:center">Не хватает MOGG. Играй в «Играх», вводи промокоды и забирай награды в календаре.</div>` : ''}
+    <div class="row2"><button class="btn alt" data-info="${c.key}">Что внутри и шансы</button></div></div>`;
+}
+function renderCases() {
+  const cats = [{ key: 'all', title: 'Все', icon: '✨' }, ...S.categories];
+  const chips = `<div class="cats">${cats.map(c => `<button class="cat ${c.key === catSel ? 'on' : ''}" data-cat="${c.key}">${c.icon} ${esc(c.title)}</button>`).join('')}</div>`;
+  const daily = S.cases.filter(c => c.daily).map(caseCard).join('');
+  const list = S.cases.filter(c => !c.daily && (catSel === 'all' || c.cat === catSel)).map(caseCard).join('');
+  $('#tab-cases').innerHTML = `<h2 style="margin-top:6px">Кейсы <small>коллекции рамок</small></h2>${chips}${daily}${list}`;
+  document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { catSel = b.dataset.cat; hap(); renderCases(); });
   document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => startCase(b.dataset.open, false));
   document.querySelectorAll('[data-free]').forEach(b => b.onclick = () => startCase(b.dataset.free, true));
+  document.querySelectorAll('[data-daily]').forEach(b => b.onclick = () => startCase(b.dataset.daily, false));
   document.querySelectorAll('[data-info]').forEach(b => b.onclick = () => caseInfo(b.dataset.info));
 }
 function caseInfo(key) {
@@ -306,7 +348,7 @@ async function startCase(key, free) {
   let res;
   try { res = await api('/api/case/open', { case: key, free }); }
   catch (e) { opening = false; toast(e.message); return; }
-  S.balance = res.balance; S.cases.find(c => c.key === key).free = res.free;
+  S.balance = res.balance; S.cases.find(c => c.key === key).free = res.free; if (S.cases.find(c => c.key === key).daily) S.daily = { available: false, next_in: 86400 };
   const sk = skinBy(res.skin); if (res.new) sk.owned = true;
   const tiles = res.reel.map(k => { const s = skinBy(k); return `<div class="it" style="--c:${rar(s.rarity).color}"><img src="/preview/${k}.png?v=${V}" alt=""></div>`; }).join('');
   sheet(`<h3>Открываем кейс…</h3><p>Крутим рулетку</p><div id="roll"><div class="track" id="track">${tiles}</div></div><div style="height:6px"></div>`, true);
@@ -371,6 +413,102 @@ function showReward(r, again, day) {
   sheet(`<div class="reveal">${again ? `<p style="margin:0 0 6px">День ${day} · уже получено</p>` : ''}${body}</div><button class="btn alt" onclick="closeSheet()">Отлично</button>`);
 }
 
+/* ---------- игры ---------- */
+function renderGames() {
+  const g = S.games;
+  $('#tab-games').innerHTML = `<h2 style="margin-top:6px">Мини-игры <small>фарми MOGG</small></h2>
+    <div class="card adv-top"><div class="big">🪙</div><div><b>Сегодня: ${fmt(S.game_earned)} из ${fmt(S.game_cap)}</b><span>Дневной лимит монет за игры</span></div></div>
+    <div style="height:12px"></div>
+    <div class="gcard">${Object.keys(g).map(k => `<button data-game="${k}"><i>${g[k].icon}</i>${esc(g[k].title)}<small>${esc(window.MoggGames ? MoggGames.hint[k] : '')}</small></button>`).join('')}</div>`;
+  document.querySelectorAll('[data-game]').forEach(b => b.onclick = () => { hap('medium'); MoggGames.launch(b.dataset.game); });
+}
+
+/* ---------- промокоды и задания ---------- */
+function rewardText(r) {
+  const o = [];
+  if (r.coins) o.push(`💰 ${fmt(r.coins)} MOGG`);
+  Object.entries(r.cases || {}).forEach(([k, q]) => { const c = S.cases.find(x => x.key === k); o.push(`🎁 ${c ? esc(c.title) : k} ×${q}`); });
+  (r.skins || []).forEach(k => { const s = skinBy(k); o.push(`🖼 ${s ? esc(s.title) : k}`); });
+  if (r.aura) o.push(`✨ ${fmt(r.aura)} ауры`);
+  return o.join(' · ');
+}
+function renderPromo() {
+  const tasks = S.tasks.map(t => `<div class="card pbox"><b>${esc(t.title)}</b>
+    <div class="meta">Награда: промокод на ${fmt(t.reward.coins || 0)} MOGG</div>
+    <div class="prog"><i style="width:${Math.round(t.n / t.goal * 100)}%"></i></div>
+    <div class="meta">${t.n} из ${t.goal}</div>
+    ${t.done && t.code ? `<div class="meta">Твой промокод: <span class="code">${esc(t.code)}</span></div><button class="mini-btn" data-fill="${esc(t.code)}">Вставить</button>` : ''}</div>`).join('');
+  $('#tab-promo').innerHTML = `<h2 style="margin-top:6px">Промокод</h2>
+    <div class="card pbox"><input class="inp" id="pcode" placeholder="Введи промокод" autocapitalize="characters" autocomplete="off" style="margin-top:0">
+    <div style="height:10px"></div><button class="btn" id="predeem">Активировать</button></div>
+    <h2>Задания</h2>${tasks}`;
+  $('#predeem').onclick = async () => {
+    const code = $('#pcode').value.trim(); if (!code) { toast('Введи код'); return; }
+    try {
+      const r = await api('/api/promo/redeem', { code }); S.balance = r.balance; hap('ok');
+      sheet(`<div class="reveal"><div class="prize">🏷</div><h3>Промокод активирован</h3><p>${r.got.map(esc).join('<br>')}</p></div><button class="btn alt" onclick="closeSheet()">Отлично</button>`);
+      await refresh();
+    } catch (e) { toast(e.message); }
+  };
+  document.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { $('#pcode').value = b.dataset.fill; });
+}
+async function refresh() { try { S = await api('/api/state'); renderAll(); } catch (e) {} }
+
+/* ---------- управление (только админ) ---------- */
+let aSkins = new Set();
+async function renderAdmin() {
+  const caseOpts = '<option value="">— нет —</option>' + S.cases.filter(c => !c.daily).map(c => `<option value="${c.key}">${esc(c.title)}</option>`).join('');
+  const skinOpts = '<option value="">— нет —</option>' + S.skins.map(s => `<option value="${s.key}">${esc(s.title)} · ${rar(s.rarity).name}</option>`).join('');
+  const groupOpts = '<option value="">авто (лучшая группа игрока)</option>';
+  let list = '';
+  try { const r = await api('/api/admin/promos'); list = r.promos.map(p => {
+    const exp = p.expires_ts ? new Date(p.expires_ts * 1000).toLocaleString('ru-RU') : 'бессрочно';
+    return `<div class="card pbox"><span class="code">${esc(p.code)}</span> ${p.active ? '' : '<span style="color:#ff4d6d">· отключён</span>'}
+      <div class="meta">${rewardText(p.rewards)}<br>Использовано: ${p.uses}${p.max_uses ? ' из ' + p.max_uses : ''} · до: ${exp}${p.owner ? ' · личный' : ''}${p.note ? '<br>' + esc(p.note) : ''}</div>
+      <button class="mini-btn" data-ptoggle="${esc(p.code)}">${p.active ? 'Отключить' : 'Включить'}</button><button class="mini-btn red" data-pdel="${esc(p.code)}">Удалить</button></div>`; }).join('') || '<div class="card empty">Промокодов пока нет</div>'; } catch (e) {}
+  const keep = id => (document.getElementById(id) || {}).value || '';
+  $('#tab-admin').innerHTML = `<h2 style="margin-top:6px">Управление</h2>
+    <div class="card pbox"><b>Новый промокод</b>
+      <label class="lbl">Код (пусто = сгенерировать)</label><input class="inp" id="ac" value="${esc(keep('ac'))}" autocapitalize="characters" style="margin-top:4px">
+      <div class="two"><div><label class="lbl">MOGG</label><input class="inp" id="acoins" type="number" min="0" style="margin-top:4px"></div>
+      <div><label class="lbl">Аура</label><input class="inp" id="aaura" type="number" min="0" style="margin-top:4px"></div></div>
+      <div class="two"><div><label class="lbl">Кейс</label><select class="inp" id="acase" style="margin-top:4px">${caseOpts}</select></div>
+      <div><label class="lbl">Кол-во кейсов</label><input class="inp" id="acq" type="number" min="1" value="1" style="margin-top:4px"></div></div>
+      <label class="lbl">Рамка</label><select class="inp" id="askin" style="margin-top:4px">${skinOpts}</select>
+      <div class="two"><div><label class="lbl">Лимит активаций (0 = без)</label><input class="inp" id="amax" type="number" min="0" value="0" style="margin-top:4px"></div>
+      <div><label class="lbl">Действует, часов (0 = бессрочно)</label><input class="inp" id="ahours" type="number" min="0" value="24" style="margin-top:4px"></div></div>
+      <label class="lbl">Заметка</label><input class="inp" id="anote" maxlength="80" style="margin-top:4px">
+      <div style="height:12px"></div><button class="btn" id="acreate">Создать промокод</button></div>
+    <h2>Выдать игроку</h2>
+    <div class="card pbox"><label class="lbl" style="margin-top:0">Игрок (@ник или ID)</label><input class="inp" id="gt" placeholder="@username" style="margin-top:4px">
+      <div class="two"><div><label class="lbl">MOGG</label><input class="inp" id="gcoins" type="number" min="0" style="margin-top:4px"></div>
+      <div><label class="lbl">Аура</label><input class="inp" id="gaura" type="number" min="0" style="margin-top:4px"></div></div>
+      <div class="two"><div><label class="lbl">Кейс</label><select class="inp" id="gcase" style="margin-top:4px">${caseOpts}</select></div>
+      <div><label class="lbl">Кол-во</label><input class="inp" id="gcq" type="number" min="1" value="1" style="margin-top:4px"></div></div>
+      <label class="lbl">Рамка</label><select class="inp" id="gskin" style="margin-top:4px">${skinOpts}</select>
+      <div style="height:12px"></div><button class="btn" id="agive">Выдать</button>
+      <div class="hint">Игрок находится по @нику, если он открывал приложение или писал боту.</div></div>
+    <h2>Промокоды <small>${(list.match(/pbox/g) || []).length}</small></h2>${list}`;
+  const num = id => +($('#' + id).value || 0);
+  $('#acreate').onclick = async () => {
+    const cases = $('#acase').value ? { [$('#acase').value]: num('acq') || 1 } : {};
+    try {
+      const r = await api('/api/admin/promo/create', { code: $('#ac').value, coins: num('acoins'), aura: num('aaura'), cases, skins: $('#askin').value ? [$('#askin').value] : [], max_uses: num('amax'), hours: num('ahours'), note: $('#anote').value });
+      hap('ok'); sheet(`<div class="reveal"><div class="prize">🏷</div><h3>Промокод создан</h3><div class="code" style="font-size:24px;font-weight:900;letter-spacing:.08em;margin:8px 0">${esc(r.code)}</div><p>${rewardText(r.rewards)}</p></div><button class="btn alt" onclick="closeSheet()">Готово</button>`);
+      renderAdmin();
+    } catch (e) { toast(e.message); }
+  };
+  $('#agive').onclick = async () => {
+    try {
+      const r = await api('/api/admin/give', { target: $('#gt').value, coins: num('gcoins'), aura: num('gaura'), case: $('#gcase').value, case_qty: num('gcq') || 1, skin: $('#gskin').value });
+      hap('ok'); sheet(`<div class="reveal"><div class="prize">✅</div><h3>Выдано игроку ${r.uid}</h3><p>${r.got.map(esc).join('<br>')}</p></div><button class="btn alt" onclick="closeSheet()">Ок</button>`);
+      refresh();
+    } catch (e) { toast(e.message); }
+  };
+  document.querySelectorAll('[data-ptoggle]').forEach(b => b.onclick = async () => { await api('/api/admin/promo/toggle', { code: b.dataset.ptoggle }); renderAdmin(); });
+  document.querySelectorAll('[data-pdel]').forEach(b => b.onclick = async () => { if (!confirm('Удалить ' + b.dataset.pdel + '?')) return; await api('/api/admin/promo/delete', { code: b.dataset.pdel }); renderAdmin(); });
+}
+
 /* ---------- шторка, вкладки ---------- */
 function sheet(html, lock) { $('#sheet').innerHTML = `<div class="grab"></div>${html}`; $('#shade').classList.add('on'); $('#sheet').classList.add('on'); $('#shade').dataset.lock = lock ? '1' : ''; }
 function closeSheet() { $('#shade').classList.remove('on'); $('#sheet').classList.remove('on'); }
@@ -384,7 +522,8 @@ document.querySelectorAll('#nav button').forEach((b, i) => b.onclick = () => {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + tab));
   $('#scroll').scrollTop = 0;
 });
-load();
 </script>
+<script src="/games.js"></script>
+<script>load();</script>
 </body>
 </html>
