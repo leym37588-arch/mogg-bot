@@ -438,7 +438,10 @@ function renderPromo() {
     <div class="prog"><i style="width:${Math.round(t.n / t.goal * 100)}%"></i></div>
     <div class="meta">${t.n} из ${t.goal}</div>
     ${t.done && t.code ? `<div class="meta">Твой промокод: <span class="code">${esc(t.code)}</span></div><button class="mini-btn" data-fill="${esc(t.code)}">Вставить</button>` : ''}</div>`).join('');
-  $('#tab-promo').innerHTML = `<h2 style="margin-top:6px">Промокод</h2>
+  const pm = S.premium || { tier: 0 };
+  const pmCard = `<div class="card pbox"><b>💎 Премиум${pm.tier ? ' ' + ['', 'I', 'II', 'III'][pm.tier] : ''}</b>
+    <div class="meta">${pm.tier ? 'Активен до ' + new Date(pm.until * 1000).toLocaleDateString('ru-RU') + '. Награды ×' + pm.mult : 'Награды ×2/×3, меньше кулдауны, кейсы, легендарная рамка и свои команды. Купить за Telegram Stars: напиши боту /premium в личке.'}</div></div>`;
+  $('#tab-promo').innerHTML = pmCard + `<h2 style="margin-top:6px">Промокод</h2>
     <div class="card pbox"><input class="inp" id="pcode" placeholder="Введи промокод" autocapitalize="characters" autocomplete="off" style="margin-top:0">
     <div style="height:10px"></div><button class="btn" id="predeem">Активировать</button></div>
     <h2>Задания</h2>${tasks}`;
