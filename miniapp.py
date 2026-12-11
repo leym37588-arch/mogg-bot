@@ -618,9 +618,10 @@ def game_finish(uid: int, sid: str, score: int, win: bool = False):
         left = max(0, GAMES_DAILY_CAP - game_earned(uid))
         coins = min(coins, left)
         if coins > 0:
-            B.coins_add(uid, coins)
             B.db_run("""INSERT INTO game_earn (user_id, day, coins) VALUES (?, ?, ?)
                         ON CONFLICT(user_id, day) DO UPDATE SET coins = game_earn.coins + excluded.coins""", (uid, today_num(), coins))
+            coins *= getattr(B, "premium_mult", lambda u: 1)(uid)   # премиум: ×2 / ×3
+            B.coins_add(uid, coins)
     return {"ok": True, "coins": coins, "balance": B.coins_get(uid), "earned": game_earned(uid), "cap": GAMES_DAILY_CAP,
             "note": "Дневной лимит монет за игры достигнут." if left <= 0 else ""}
 
@@ -667,6 +668,7 @@ def state(uid: int, user: dict) -> dict:
             "categories": [{"key": k, "title": t, "icon": i} for k, t, i in CATEGORIES],
             "daily": {"available": daily_available(uid), "next_in": daily_next_in()},
             "is_admin": is_admin(user), "tasks": tasks_view(uid),
+            "premium": getattr(B, "premium_info", lambda u: {"tier": 0, "until": 0, "mult": 1})(uid),
             "games": {k: {"title": g["title"], "icon": g["icon"]} for k, g in GAMES.items()},
             "game_earned": game_earned(uid), "game_cap": GAMES_DAILY_CAP}
 
