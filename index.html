@@ -481,8 +481,8 @@ async function renderAdmin() {
       <div style="height:12px"></div><button class="btn" id="acreate">Создать промокод</button></div>
     <h2>Выдать игроку</h2>
     <div class="card pbox"><label class="lbl" style="margin-top:0">Игрок (@ник или ID)</label><input class="inp" id="gt" placeholder="@username" style="margin-top:4px">
-      <div class="two"><div><label class="lbl">MOGG</label><input class="inp" id="gcoins" type="number" min="0" style="margin-top:4px"></div>
-      <div><label class="lbl">Аура</label><input class="inp" id="gaura" type="number" min="0" style="margin-top:4px"></div></div>
+      <div class="two"><div><label class="lbl">MOGG (минус = забрать)</label><input class="inp" id="gcoins" type="number" style="margin-top:4px"></div>
+      <div><label class="lbl">Аура (минус = забрать)</label><input class="inp" id="gaura" type="number" style="margin-top:4px"></div></div>
       <div class="two"><div><label class="lbl">Кейс</label><select class="inp" id="gcase" style="margin-top:4px">${caseOpts}</select></div>
       <div><label class="lbl">Кол-во</label><input class="inp" id="gcq" type="number" min="1" value="1" style="margin-top:4px"></div></div>
       <label class="lbl">Рамка</label><select class="inp" id="gskin" style="margin-top:4px">${skinOpts}</select>
