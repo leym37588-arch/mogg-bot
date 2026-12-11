@@ -31,6 +31,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import iris_cmds
+import premium
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Update, User, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.error import Conflict, InvalidToken, NetworkError
@@ -439,10 +440,10 @@ def lux_try(chat_id: int, user_id: int):
             "one",
         )
         points, last_ts = (int(row[0]), int(row[1])) if row else (0, 0)
-        left = LUX_COOLDOWN_SECONDS - (now - last_ts)
+        left = int(LUX_COOLDOWN_SECONDS * premium.cdf(user_id)) - (now - last_ts)
         if row and left > 0:
             return ("wait", left)
-        gained = random.randint(LUX_MIN, LUX_MAX)
+        gained = random.randint(LUX_MIN, LUX_MAX) * premium.mult(user_id)
         new_points = points + gained
         _exec(
             """
@@ -568,7 +569,7 @@ def daily_try(chat_id: int, user_id: int):
             left = DAILY_COOLDOWN_SECONDS - (now - int(row[0]))
             if left > 0:
                 return ("wait", left)
-        gained = random.randint(DAILY_MIN, DAILY_MAX)
+        gained = random.randint(DAILY_MIN, DAILY_MAX) * premium.mult(user_id)
         prow = _exec(
             "SELECT points FROM luxmax WHERE chat_id = ? AND user_id = ?",
             (chat_id, user_id),
@@ -917,6 +918,8 @@ def build_help() -> str:
         "• Мой лукс — уровень и место в топе\n"
         "• Топ луксмаксеры — рейтинг группы\n"
         "• Дуэль — ответом на сообщение, лукс-битва\n\n"
+        "<b>Премиум</b>\n"
+        "• /premium (в личке) — 3 уровня за Telegram Stars: ×2/×3 награды, меньше кулдауны, кейсы, рамка, свои команды\n\n"
         "<b>Как в Ирисе (бесплатно)</b>\n"
         "• Ферма — бесплатные MOGG раз в 4 часа\n"
         "• + / − ответом — репутация, «Рейтинг» — топ репутации\n"
@@ -957,7 +960,7 @@ def cooldown_left(cmd: str, user_id: int) -> int:
     last = _last_use.get((cmd, user_id))
     if last is None:
         return 0
-    left = COOLDOWN_SECONDS - (time.monotonic() - last)
+    left = COOLDOWN_SECONDS * premium.cdf(user_id) - (time.monotonic() - last)
     return int(left) + 1 if left > 0 else 0
 
 
@@ -1083,8 +1086,9 @@ def vice_try(chat_id: int, user_id: int, kind: str, lo: int, hi: int):
     now = int(time.time())
     with _db_lock:
         row = _exec("SELECT last_ts, total FROM vices WHERE chat_id = ? AND user_id = ? AND kind = ?", (chat_id, user_id, kind), "one")
-        if row and VICE_COOLDOWN - (now - int(row[0])) > 0:
-            return ("wait", VICE_COOLDOWN - (now - int(row[0])))
+        vcd = int(VICE_COOLDOWN * premium.cdf(user_id))
+        if row and vcd - (now - int(row[0])) > 0:
+            return ("wait", vcd - (now - int(row[0])))
         got = random.randint(lo, hi)
         total = (int(row[1]) if row else 0) + got
         _exec("""INSERT INTO vices (chat_id, user_id, kind, last_ts, total) VALUES (?, ?, ?, ?, ?)
@@ -1177,7 +1181,7 @@ async def cmd_mine(update: Update, chat, user) -> bool:
         return False
     points, last_ts = row
     level = level_of(points)
-    left = LUX_COOLDOWN_SECONDS - (int(time.time()) - last_ts)
+    left = int(LUX_COOLDOWN_SECONDS * premium.cdf(user.id)) - (int(time.time()) - last_ts)
     again = (
         f"Луксмаксить снова можно через {format_wait(left)} ⏳"
         if left > 0
@@ -1489,6 +1493,7 @@ async def launch_game(update, context, chat, user, kind, intro, seconds, timeout
 
 
 async def award_win(update: Update, user, reward: int, what: str = "оказался быстрее всех!", tail: str = "") -> None:
+    reward = reward * premium.mult(user.id)
     coins_add(user.id, reward)
     await say(update, f"🏆 {mention_user(user)} {what} +{reward} MOGG.{tail}")
 
@@ -2251,12 +2256,12 @@ async def battle_next(bot, game) -> None:
     finish_game(game["chat_id"])
     head = f"🏁 <b>Муз-баттл окончен!</b>\n{p1[2]}: {s1} · {p2[2]}: {s2}\n"
     if s1 == s2:
-        coins_add(p1[0], REWARD_BATTLE_TIE)
-        coins_add(p2[0], REWARD_BATTLE_TIE)
+        coins_add(p1[0], REWARD_BATTLE_TIE * premium.mult(p1[0]))
+        coins_add(p2[0], REWARD_BATTLE_TIE * premium.mult(p2[0]))
         tail = f"🤝 Ничья! Каждому +{REWARD_BATTLE_TIE} MOGG."
     else:
         winner = p1 if s1 > s2 else p2
-        coins_add(winner[0], REWARD_BATTLE_WIN)
+        coins_add(winner[0], REWARD_BATTLE_WIN * premium.mult(winner[0]))
         tail = f"🏆 Победил {winner[1]}! +{REWARD_BATTLE_WIN} MOGG."
     await bot.send_message(game["chat_id"], head + tail, parse_mode=ParseMode.HTML)
 
@@ -2458,7 +2463,7 @@ async def phone_finish(bot, game) -> None:
         else:
             lines.append(f"{icons[i]} {name}: пропустил(а)")
     for uid in {c[0] for c in answered}:
-        coins_add(uid, REWARD_PHONE)
+        coins_add(uid, REWARD_PHONE * premium.mult(uid))
     lines.append(f"\n🎁 Каждому, кто ответил, +{REWARD_PHONE} MOGG.")
     await bot.send_message(game["chat_id"], "\n".join(lines), parse_mode=ParseMode.HTML)
 
@@ -3200,6 +3205,7 @@ def setup_miniapp() -> bool:
             user_groups=user_groups, lux_get=lux_get, lux_add=lux_add, LEVELS=LEVELS, level_of=level_of,
             secret_idx=SECRET_IDX, per_level=LUX_POINTS_PER_LEVEL, tz=TZ_OFFSET_HOURS,
             token=lambda: os.environ.get("BOT_TOKEN", "").strip(),
+            premium_mult=premium.mult, premium_info=premium.info,
         )
         miniapp.init_schema()
         MINIAPP_OK = True
@@ -3269,6 +3275,7 @@ def main() -> None:
 
     db_init()
     setup_miniapp()
+    premium.init(globals())
 
     app = Application.builder().token(token).post_init(post_init).build()
 
@@ -3277,6 +3284,7 @@ def main() -> None:
     app.add_handler(CommandHandler("ping", cmd_ping))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CallbackQueryHandler(on_callback))
+    premium.register(app)
     if MINIAPP_OK:  # /promo, /tasks, запись ников для выдачи из «Управления», команды в личке для заданий
         try:
             import extras
