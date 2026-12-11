@@ -83,8 +83,16 @@ REWARD_CAPTCHA = 100       # максимум за капчу (быстрый о
 
 
 def captcha_reward(elapsed: float) -> int:
-    """Чем быстрее ввёл код, тем больше MOGG: до 5 с = 100, дальше −5 за каждую секунду, минимум 10."""
-    return max(10, REWARD_CAPTCHA - int(max(0.0, elapsed - 5.0)) * 5)
+    """Награда за капчу по скорости: ≤1 с = 300, ≤1.5 с = 280, ≤2 с = 200, ≤2.5 с = 100, дальше 50."""
+    if elapsed <= 1.0:
+        return 300
+    if elapsed <= 1.5:
+        return 280
+    if elapsed <= 2.0:
+        return 200
+    if elapsed <= 2.5:
+        return 100
+    return 50
 
 
 REWARD_EMOJI = 100
@@ -150,6 +158,7 @@ PAID_COMMANDS = {
     "slap": ("🖐 Дать леща", 1500, ("дать леща",)),
     "toss": ("🤹 Подбросить в воздух", 1000, ("подбросить",)),
     "dance": ("💃 Станцевать", 800, ("станцевать",)),
+    "suck": ("😏 Отсосать", 5000, ("отсосать",)),
 }
 LOCKED = {phrase: key for key, (_n, _p, phrases) in PAID_COMMANDS.items() for phrase in phrases}
 
@@ -781,6 +790,8 @@ COMMANDS = {
     "анаграмма": "anagram",
     "быстрый стрелок": "react",
     "стоп игра": "stopgame",
+    "затянуться": "smoke", "затянутся": "smoke", "затяг": "smoke",
+    "выпить": "wine", "выпить вина": "wine", "пить вино": "wine",
     "баланс": "balance",
     "мой баланс": "balance",
     "мои коины": "balance",
@@ -843,6 +854,7 @@ ACTIONS = {
     "дать леща": ("🖐", "{a} дал {b} леща"),
     "подбросить": ("🤹", "{a} подбросил {b} в воздух"),
     "станцевать": ("💃", "{a} станцевал с {b}"),
+    "отсосать": ("😏", "{a} отсосал у {b}. Без комментариев 💀"),
     # бесплатная
     "трогаца": ("👉", "{a} потрогал {b}: тык-тык"),
     "трогаться": ("👉", "{a} потрогал {b}: тык-тык"),
@@ -899,13 +911,15 @@ def build_help() -> str:
         "<b>Лукс</b>\n"
         f"• Луксмаксить — набрать ауру (раз в {LUX_EVERY_TEXT})\n"
         "• Ежедневная аура — небольшой бонус раз в 24 часа\n"
+        "• Затянуться — сколько мг затянул (раз в 59 минут), ведётся общий счёт\n"
+        "• Выпить — бокал вина (раз в 59 минут), тоже со счётом\n"
         "• Мой лукс — уровень и место в топе\n"
         "• Топ луксмаксеры — рейтинг группы\n"
         "• Дуэль — ответом на сообщение, лукс-битва\n\n"
         "<b>Игры (награда в MOGG-коинах)</b>\n"
         "• Кто быстрее — вопрос (можно: скорость / логика / музыка)\n"
         "• /fast — задание на скорость\n"
-        "• /капча — повтори код без ошибок\n"
+        "• /капча — повтори код, без кулдауна: чем быстрее, тем больше (до 300 MOGG)\n"
         "• /число — угадай число за 90 секунд\n"
         "• /эмодзи — угадай по трём эмодзи\n"
         "• Муз баттл — ответом на сообщение: угадай песню по строчке\n"
@@ -1038,6 +1052,68 @@ async def handle_lux(update: Update, chat, user) -> None:
 
     log.info("Луксмаксить: %s +%s, всего %s, уровень %s", user.id, gained, after, LEVELS[level])
     await send_level(update, level, text)
+
+
+VICE_COOLDOWN = 59 * 60  # следующий затяг / бокал через 59 минут
+_vice_ready = False
+
+
+def _vice_table() -> None:
+    global _vice_ready
+    if not _vice_ready:
+        db_run("""CREATE TABLE IF NOT EXISTS vices (
+            chat_id BIGINT NOT NULL, user_id BIGINT NOT NULL, kind TEXT NOT NULL,
+            last_ts BIGINT NOT NULL DEFAULT 0, total BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (chat_id, user_id, kind))""")
+        _vice_ready = True
+
+
+def vice_try(chat_id: int, user_id: int, kind: str, lo: int, hi: int):
+    """('wait', сек) или ('ok', набрано, всего)."""
+    _vice_table()
+    now = int(time.time())
+    with _db_lock:
+        row = _exec("SELECT last_ts, total FROM vices WHERE chat_id = ? AND user_id = ? AND kind = ?", (chat_id, user_id, kind), "one")
+        if row and VICE_COOLDOWN - (now - int(row[0])) > 0:
+            return ("wait", VICE_COOLDOWN - (now - int(row[0])))
+        got = random.randint(lo, hi)
+        total = (int(row[1]) if row else 0) + got
+        _exec("""INSERT INTO vices (chat_id, user_id, kind, last_ts, total) VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(chat_id, user_id, kind) DO UPDATE SET last_ts = excluded.last_ts, total = excluded.total""",
+              (chat_id, user_id, kind, now, total))
+    return ("ok", got, total)
+
+
+async def handle_vice(update: Update, chat, user, kind: str) -> None:
+    me = mention_user(user)
+    if kind == "smoke":
+        res = vice_try(chat.id, user.id, "smoke", 1, 100)
+        if res[0] == "wait":
+            await say(update, f"💨 {me}, лёгкие ещё не отошли. Следующий затяг через {format_wait(res[1])}.")
+            return
+        _, mg, total = res
+        if mg >= 90:
+            note = "Сегодня в ударе 🔥"
+        elif mg >= 60:
+            note = "Достойно, уважаю"
+        elif mg > 10:
+            note = "Можно было и больше"
+        else:
+            note = "Можно и больше"
+        await say(update, f"💨 {me} затянулся косячком {mg}мг. {note}\nВ общем счёте занюхал {total}мг")
+    else:
+        res = vice_try(chat.id, user.id, "wine", 50, 400)
+        if res[0] == "wait":
+            await say(update, f"🍷 {me}, бокал ещё не допит. Следующий через {format_wait(res[1])}.")
+            return
+        _, ml, total = res
+        if ml >= 350:
+            note = "Вот это по-взрослому, сегодня в ударе 🔥"
+        elif ml >= 200:
+            note = "Хороший глоток"
+        else:
+            note = "Можно было и больше"
+        await say(update, f"🍷 {me} выпил вина {ml}мл. {note}\nВ общем счёте выпито {total}мл")
 
 
 async def handle_daily(update: Update, chat, user) -> None:
@@ -1760,7 +1836,7 @@ async def start_captcha(update, context, chat, user, arg) -> bool:
     if photo is not None:
         intro = (
             f"⌨️ <b>КЛАВИАТУРНЫЙ ХАОС!</b> Перепишите код с картинки ({label}).\n\n"
-            f"⏱ {sec} секунд. Чем быстрее, тем больше MOGG (до {REWARD_CAPTCHA})."
+            f"⏱ {sec} секунд. Чем быстрее, тем больше MOGG (до 300)."
         )
     else:
         # запасной вариант без картинки: между символами невидимые знаки,
@@ -2791,6 +2867,10 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if cmd == "daily":
         await handle_daily(update, chat, user)
+        await count_task_command(update, user)
+        return
+    if cmd in ("smoke", "wine"):
+        await handle_vice(update, chat, user, cmd)
         await count_task_command(update, user)
         return
 
