@@ -172,6 +172,13 @@ h2 small{letter-spacing:0;text-transform:none;font-weight:600;font-size:12px}
 .mini-btn.red{background:rgba(255,77,109,.25)}
 .prog{height:8px;border-radius:99px;background:rgba(255,255,255,.09);overflow:hidden;margin-top:10px}
 .prog i{display:block;height:100%;background:linear-gradient(90deg,var(--a1),var(--a2))}
+.multi{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:12px 0}
+.multi .it2{aspect-ratio:1;border-radius:12px;background:var(--card);border:2px solid var(--c);position:relative;display:flex;align-items:center;justify-content:center}
+.multi .it2 img{width:92%;height:92%;object-fit:contain}
+.multi .nw{position:absolute;top:-6px;right:-4px;background:var(--gold);color:#111;font-size:9px;font-weight:800;border-radius:6px;padding:1px 4px}
+.xrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.xrow button{padding:10px 4px;border-radius:12px;background:rgba(255,255,255,.1);font-weight:800;font-size:13px}
+.xrow button:disabled{opacity:.35}
 .err{padding:40px 20px;text-align:center;color:var(--muted);line-height:1.5}
 </style>
 </head>
@@ -322,6 +329,8 @@ function caseCard(c) {
     <div class="fan">${fan}</div>
     <button class="btn" data-open="${c.key}" ${canBuy ? '' : 'disabled'}>Открыть · ${fmt(c.price)} MOGG</button>
     ${canFree ? `<div class="row2"><button class="btn alt" data-free="${c.key}">🎁 Открыть бесплатно (${c.free})</button></div>` : ''}
+    <div class="xrow">${[3, 5, 10].map(n => `<button data-multi="${c.key}:${n}:0" ${S.balance >= c.price * n ? '' : 'disabled'}>×${n}<br><small>${fmt(c.price * n)}</small></button>`).join('')}</div>
+    ${c.free >= 3 ? `<div class="xrow">${[3, 5, 10].filter(n => c.free >= n).map(n => `<button data-multi="${c.key}:${n}:1">🎁 ×${n}</button>`).join('')}</div>` : ''}
     ${!canBuy && !canFree ? `<div class="hint" style="text-align:center">Не хватает MOGG. Играй в «Играх», вводи промокоды и забирай награды в календаре.</div>` : ''}
     <div class="row2"><button class="btn alt" data-info="${c.key}">Что внутри и шансы</button></div></div>`;
 }
@@ -335,6 +344,7 @@ function renderCases() {
   document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => startCase(b.dataset.open, false));
   document.querySelectorAll('[data-free]').forEach(b => b.onclick = () => startCase(b.dataset.free, true));
   document.querySelectorAll('[data-daily]').forEach(b => b.onclick = () => startCase(b.dataset.daily, false));
+  document.querySelectorAll('[data-multi]').forEach(b => b.onclick = () => { const [k, n, f] = b.dataset.multi.split(':'); startMulti(k, +n, f === '1'); });
   document.querySelectorAll('[data-info]').forEach(b => b.onclick = () => caseInfo(b.dataset.info));
 }
 function caseInfo(key) {
@@ -343,6 +353,22 @@ function caseInfo(key) {
   sheet(`<h3>${esc(c.title)}</h3><p>Шансы выпадения. Если рамка уже есть, вернём часть цены в MOGG.</p><div class="drops">${rows}</div><div style="height:14px"></div><button class="btn alt" onclick="closeSheet()">Закрыть</button>`);
 }
 let opening = false;
+async function startMulti(key, n, free) {
+  if (opening) return; opening = true; hap('medium');
+  let res;
+  try { res = await api('/api/case/open', { case: key, free, count: n }); }
+  catch (e) { opening = false; toast(e.message); return; }
+  S.balance = res.balance; S.cases.find(c => c.key === key).free = res.free;
+  res.results.forEach(r => { const sk = skinBy(r.skin); if (r.new && sk) sk.owned = true; });
+  const tiles = res.results.map(r => `<div class="it2" style="--c:${rar(r.rarity).color}" title="${esc(r.title)}"><img src="/preview/${r.skin}.png?v=${V}" alt="">${r.new ? '<span class="nw">NEW</span>' : ''}</div>`).join('');
+  const fresh = res.results.filter(r => r.new).length;
+  hap('ok');
+  sheet(`<h3>Открыто кейсов: ${n}</h3><div class="multi">${tiles}</div>
+    <p>Новых рамок: <b>${fresh}</b>${res.refund_total ? ` · за повторы вернулось <b>+${fmt(res.refund_total)} MOGG</b>` : ''}</p>
+    <button class="btn alt" onclick="closeSheet()">Закрыть</button>`);
+  opening = false; renderAll();
+}
+
 async function startCase(key, free) {
   if (opening) return; opening = true; hap('medium');
   let res;
