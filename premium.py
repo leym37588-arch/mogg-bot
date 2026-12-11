@@ -99,12 +99,12 @@ def _pending(uid: int) -> bool:
     return bool(r and r[0])
 
 
-def activate(uid: int, t: int) -> int:
+def activate(uid: int, t: int, days: int = DAYS) -> int:
     """Продлевает или меняет уровень. Возвращает дату окончания."""
     now = int(time.time())
     cur = _cache.get(uid, (0, 0))
     base = cur[1] if (cur[0] == t and cur[1] > now) else now
-    until = base + DAYS * 86400
+    until = base + days * 86400
     pend = 1 if TIERS[t]["frame"] else 0
     old = g("db_run")("SELECT frame_pending FROM premium WHERE user_id = ?", (uid,), "one")
     pend = max(pend, int(old[0]) if old else 0)
@@ -251,6 +251,68 @@ async def cmd_refund(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await msg.reply_text("✅ Звёзды возвращены, премиум снят.")
 
 
+# --------------------------------------------- выдача и снятие (для админа) ----
+def _find_user(update, ctx):
+    """Игрок по ответу на сообщение, @нику или ID."""
+    msg = update.effective_message
+    if msg.reply_to_message and msg.reply_to_message.from_user and not msg.reply_to_message.from_user.is_bot:
+        return msg.reply_to_message.from_user.id
+    for a in ctx.args or []:
+        a = a.strip()
+        if a.lstrip("-").isdigit() and len(a) > 5:
+            return int(a)
+        if a.startswith("@"):
+            name = a[1:].lower()
+            r = g("db_run")("SELECT user_id FROM members WHERE lower(username) = ?", (name,), "one") or \
+                g("db_run")("SELECT user_id FROM app_users WHERE username = ?", (name,), "one")
+            if r:
+                return int(r[0])
+    return None
+
+
+async def cmd_givepremium(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    u, msg = update.effective_user, update.effective_message
+    if not _is_admin(u):
+        return
+    uid = _find_user(update, ctx)
+    nums = [int(a) for a in (ctx.args or []) if a.isdigit() and len(a) <= 3]
+    if not uid or not nums or nums[0] not in TIERS:
+        await msg.reply_text("Как выдать: /givepremium @ник 3 30\n(уровень 1–3, дни по желанию, по умолчанию 30). "
+                             "Можно ответом на сообщение: /givepremium 2\nИгрок находится по @нику, если он писал боту или открывал приложение.")
+        return
+    t, days = nums[0], (nums[1] if len(nums) > 1 else DAYS)
+    until = activate(uid, t, days)
+    grant_cases(uid, TIERS[t]["cases"])
+    await msg.reply_text(f"✅ {TIERS[t]['title']} выдан игроку {uid} до {_fmt(until)} (кейсы начислены"
+                         + (", рамку он выберет в /premium" if TIERS[t]["frame"] else "") + ").")
+    try:
+        await ctx.bot.send_message(uid, f"🎁 Тебе выдан {TIERS[t]['title']} до {_fmt(until)}!\n\n{perks_text(t)}\n\nОткрой /premium, чтобы выбрать рамку." if TIERS[t]["frame"]
+                                   else f"🎁 Тебе выдан {TIERS[t]['title']} до {_fmt(until)}!\n\n{perks_text(t)}")
+    except Exception:
+        pass
+
+
+async def cmd_takepremium(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    u, msg = update.effective_user, update.effective_message
+    if not _is_admin(u):
+        return
+    uid = _find_user(update, ctx)
+    if not uid:
+        await msg.reply_text("Как забрать: /takepremium @ник (или ответом на сообщение, или ID)")
+        return
+    g("db_run")("UPDATE premium SET until_ts = 0, frame_pending = 0 WHERE user_id = ?", (uid,))
+    _cache[uid] = (0, 0)
+    await msg.reply_text(f"🗑 Премиум у игрока {uid} снят.")
+
+
+async def cmd_vips(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not _is_admin(update.effective_user):
+        return
+    now = time.time()
+    rows = [(uid, t, until) for uid, (t, until) in _cache.items() if until > now]
+    await update.effective_message.reply_text("\n".join(f"{uid} · ур.{t} · до {_fmt(until)}" for uid, t, until in rows) or "Активного премиума ни у кого нет.")
+
+
 # ------------------------------------------------------- свои команды (III) ----
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     msg, u = update.effective_message, update.effective_user
@@ -307,3 +369,6 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("premium", cmd_premium))
     app.add_handler(CommandHandler("payments", cmd_payments))
     app.add_handler(CommandHandler("refund", cmd_refund))
+    app.add_handler(CommandHandler("givepremium", cmd_givepremium))
+    app.add_handler(CommandHandler("takepremium", cmd_takepremium))
+    app.add_handler(CommandHandler("vips", cmd_vips))
