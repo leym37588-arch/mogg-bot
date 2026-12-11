@@ -562,7 +562,7 @@ GAMES = {
     # score -> монеты; rate — максимум очков в секунду (защита от накрутки); cap — максимум монет за заход
     "snake":    {"title": "Змейка",      "icon": "🐍", "per": 3,  "rate": 2.5, "cap": 150, "min_s": 5},
     "tetris":   {"title": "Тетрис",      "icon": "🧱", "per": 8,  "rate": 0.6, "cap": 240, "min_s": 10},
-    "arena":    {"title": "Арена: True Adam", "icon": "⚔️", "per": 2, "rate": 6, "cap": 700, "min_s": 20, "win_bonus": 200},
+    "arena":    {"title": "Арена: Adam vs саб", "icon": "⚔️", "per": 2, "rate": 6, "cap": 700, "min_s": 20, "win_bonus": 200},
     "reaction": {"title": "Реакция",     "icon": "⚡", "per": 1,  "rate": 100, "cap": 120, "min_s": 5},
     "memory":   {"title": "Мемори",      "icon": "🃏", "per": 1,  "rate": 100, "cap": 100, "min_s": 10},
 }
@@ -614,8 +614,8 @@ def game_finish(uid: int, sid: str, score: int, win: bool = False):
 
 # ============================================================ /капча ====
 def captcha_coins(seconds: float) -> int:
-    """Награда за капчу (как в main.py): до 5 с = 100, дальше −5 за секунду, минимум 10."""
-    return max(10, 100 - int(max(0.0, seconds - 5.0)) * 5)
+    """Награда за капчу (как в main.py): ≤1 с = 300, ≤1.5 с = 280, ≤2 с = 200, ≤2.5 с = 100, дальше 50."""
+    return 300 if seconds <= 1 else 280 if seconds <= 1.5 else 200 if seconds <= 2 else 100 if seconds <= 2.5 else 50
 
 
 # ============================================================ состояние ====
