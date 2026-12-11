@@ -416,7 +416,7 @@ def grant_aura(uid: int, amount: int, chat_id=None) -> str:
                 return "✨ аура: у игрока нет общих групп с ботом"
             chat_id = best[0]
         fn(int(chat_id), uid, int(amount))
-        return f"✨ аура +{amount}"
+        return f"✨ аура {amount:+d}"
     except Exception as e:
         log.warning("grant_aura: %r", e)
         return "✨ аура: не удалось выдать"
@@ -502,14 +502,27 @@ def admin_give(body: dict):
     uid = resolve_target(str(body.get("target", "")))
     if not uid:
         return {"error": "Игрок не найден. Нужен числовой ID или @ник того, кто открывал приложение/писал боту."}
-    rw = clean_rewards({"coins": body.get("coins"), "aura": body.get("aura"),
-                        "cases": {body.get("case"): body.get("case_qty") or 1} if body.get("case") else {},
+    coins, aura = int(body.get("coins") or 0), int(body.get("aura") or 0)
+    rw = clean_rewards({"cases": {body.get("case"): body.get("case_qty") or 1} if body.get("case") else {},
                         "skins": [body.get("skin")] if body.get("skin") else []})
-    if not rw:
-        return {"error": "Выбери, что выдать."}
-    if body.get("chat_id"):
-        rw["chat_id"] = body["chat_id"]
-    return {"ok": True, "uid": uid, "got": grant(uid, rw)}
+    if not rw and not coins and not aura:
+        return {"error": "Выбери, что выдать или забрать."}
+    got = []
+    with _op_lock:
+        if coins > 0:
+            B.coins_add(uid, coins); got.append(f"💰 +{coins} MOGG")
+        elif coins < 0:
+            take = min(-coins, B.coins_get(uid))
+            if take:
+                B.coins_spend(uid, take)
+            got.append(f"💰 −{take} MOGG (забрано)")
+        if aura:
+            if body.get("chat_id"):
+                rw["chat_id"] = body["chat_id"]
+            got.append(grant_aura(uid, aura, body.get("chat_id")))
+        if rw:
+            got += grant(uid, rw)
+    return {"ok": True, "uid": uid, "got": got, "balance": B.coins_get(uid)}
 
 
 # ============================================================ задания ====
