@@ -252,6 +252,33 @@ def build_reel(case: dict, winner: str, length: int = 46, win_index: int = 38):
     return reel, win_index
 
 
+def open_cases_multi(uid: int, case_key: str, use_free: bool, count: int):
+    """Открыть сразу 3 / 5 / 10 кейсов. Возвращает список выпавшего."""
+    case = CASES_BY_KEY.get(case_key)
+    if count not in (3, 5, 10) or not case or case["status"] != "open" or case.get("daily"):
+        return {"error": "Так открыть этот кейс нельзя."}
+    with _op_lock:
+        if use_free:
+            if free_cases(uid, case_key) < count:
+                return {"error": f"Нужно {count} бесплатных кейсов, у тебя {free_cases(uid, case_key)}."}
+            for _ in range(count):
+                use_free_case(uid, case_key)
+        elif not B.coins_spend(uid, case["price"] * count):
+            return {"error": f"Не хватает MOGG: нужно {case['price'] * count}."}
+        results, refund_total = [], 0
+        for _ in range(count):
+            skin = roll_case(case)
+            new = give_skin(uid, skin)
+            refund = 0
+            if not new:
+                refund = DUP_REFUND.get(SKINS[skin]["rarity"], 0)
+                if refund:
+                    B.coins_add(uid, refund)
+                refund_total += refund
+            results.append({"skin": skin, "title": SKINS[skin]["title"], "rarity": SKINS[skin]["rarity"], "new": new, "refund": refund})
+    return {"multi": True, "results": results, "refund_total": refund_total, "balance": B.coins_get(uid), "free": free_cases(uid, case_key)}
+
+
 def open_case(uid: int, case_key: str, use_free: bool):
     case = CASES_BY_KEY.get(case_key)
     if not case or case["status"] != "open":
@@ -1078,7 +1105,8 @@ class Handler(BaseHTTPRequestHandler):
                 ok = equip_skin(uid, str(body.get("skin", "")))
                 return self._json(200 if ok else 400, {"ok": ok, "equipped": equipped_skin(uid)} if ok else {"error": "Эта рамка тебе ещё не принадлежит."})
             if path == "/api/case/open":
-                res = open_case(uid, str(body.get("case", "")), bool(body.get("free")))
+                cnt = int(body.get("count") or 1)
+                res = open_cases_multi(uid, str(body.get("case", "")), bool(body.get("free")), cnt) if cnt > 1 else open_case(uid, str(body.get("case", "")), bool(body.get("free")))
                 return self._json(400 if "error" in res else 200, res)
             if path == "/api/advent/claim":
                 res = advent_claim(uid, int(body.get("day", 0)))
