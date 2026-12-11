@@ -30,6 +30,7 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
+import iris_cmds
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Update, User, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.error import Conflict, InvalidToken, NetworkError
@@ -916,6 +917,14 @@ def build_help() -> str:
         "• Мой лукс — уровень и место в топе\n"
         "• Топ луксмаксеры — рейтинг группы\n"
         "• Дуэль — ответом на сообщение, лукс-битва\n\n"
+        "<b>Как в Ирисе (бесплатно)</b>\n"
+        "• Ферма — бесплатные MOGG раз в 4 часа\n"
+        "• + / − ответом — репутация, «Рейтинг» — топ репутации\n"
+        "• Брак, Брак да/нет, Развод, Мой брак, Браки\n"
+        "• Кто я / Кто ты — анкета, Моя стата, Стата / Топ [сутки|неделя|месяц|вся]\n"
+        "• Рандом, Инфа …, Выбери … или …, Данет, Жребий, Кто …, Шипперим, Скажи …, Пинг\n"
+        "• Общий сбор — позвать всех\n"
+        "• Для админов: Бан, Разбан, Кик, Мут, Размут, Варн, -Варн, Варны, Закреп, Открепить, -Смс\n\n"
         "<b>Игры (награда в MOGG-коинах)</b>\n"
         "• Кто быстрее — вопрос (можно: скорость / логика / музыка)\n"
         "• /fast — задание на скорость\n"
@@ -2797,15 +2806,22 @@ def detect_command(text: str, bot_username: str | None):
 
 
 async def count_task_command(update: Update, user) -> None:
-    """Задание «использовать 50 команд бота»: считаем выполненные команды, на 50-й выдаём промокод."""
+    """Задание «использовать 50 команд бота»: считаем команды, на 50-й промокод приходит ТОЛЬКО в личку."""
     if not MINIAPP_OK or user is None:
         return
     try:
         code = await asyncio.to_thread(miniapp.task_count_command, user.id)
-        if code:
-            await update.effective_message.reply_text(
-                f"🎉 Задание выполнено: 50 команд!\nПромокод на 500 MOGG: {code}\n"
-                f"Активируй: /promo {code} или в приложении, вкладка «Промо».")
+        if not code:
+            return
+        bot = update.effective_message.get_bot()
+        try:
+            await bot.send_message(user.id, f"🎉 Задание выполнено: 50 команд!\nТвой личный промокод на 500 MOGG: {code}\n"
+                                            f"Активируй: /promo {code} или в приложении, вкладка «Промо».")
+            if update.effective_chat.type != "private":
+                await update.effective_message.reply_text("🎉 Задание выполнено! Промокод отправил тебе в личку.")
+        except Exception:
+            await update.effective_message.reply_text("🎉 Задание выполнено! Напиши мне в личку /start, и промокод "
+                                                      "будет в приложении, вкладка «Промо».")
     except Exception as e:
         log.warning("Счётчик заданий: %r", e)
 
@@ -2844,6 +2860,9 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # 2) Идёт ли игра — тогда проверяем, не ответ ли это
     if not msg.text or user is None or user.is_bot:
         return
+    if iris_cmds.G is None:
+        iris_cmds.G = globals()
+    iris_cmds.count_message(chat.id, user.id)
     if await handle_game_message(update, context, chat, user):
         return
 
@@ -2856,6 +2875,11 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ):
         cmd = "rate"
     if cmd is None:
+        try:
+            if await iris_cmds.handle(update, context, chat, user, msg.text):
+                await count_task_command(update, user)
+        except Exception as e:
+            log.warning("iris_cmds: %r", e)
         return
 
     log.info("Команда '%s' от пользователя %s", cmd, user.id)
