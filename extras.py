@@ -29,6 +29,9 @@ async def _track(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def _promo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     msg, u = update.effective_message, update.effective_user
+    if update.effective_chat.type != "private":
+        await msg.reply_text("Промокоды лучше активировать у меня в личке: /promo КОД")
+        return
     if not ctx.args:
         await msg.reply_text("Напиши так: /promo КОД")
         return
@@ -40,6 +43,9 @@ async def _promo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def _tasks(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        await update.effective_message.reply_text("Задания и промокоды смотри у меня в личке: /tasks")
+        return
     rows = await asyncio.to_thread(miniapp.tasks_view, update.effective_user.id)
     await update.effective_message.reply_text("\n".join(
         f"{'✅' if t['done'] else '▫️'} {t['title']}: {t['n']}/{t['goal']}" + (f"\nПромокод: {t['code']}" if t.get('code') else "") for t in rows))
