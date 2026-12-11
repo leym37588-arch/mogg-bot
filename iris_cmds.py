@@ -81,6 +81,27 @@ def get_target(update, chat, text: str = ""):
     return find_member(chat.id, mm.group(1)) if mm else None
 
 
+async def valid_pool(ctx, chat_id: int, need: int):
+    """Случайные участники, которые ТОЧНО ещё в группе. Вышедших бот забывает и пропускает."""
+    rows = [r for r in g("candidates")(chat_id, [ctx.bot.id])]
+    random.shuffle(rows)
+    good, checks = [], 0
+    for r in rows:
+        if len(good) >= need or checks >= 15:
+            break
+        checks += 1
+        try:
+            mb = await ctx.bot.get_chat_member(chat_id, r[0])
+            gone = mb.status in ("left", "kicked") or (mb.status == "restricted" and getattr(mb, "is_member", True) is False)
+        except Exception as e:
+            gone = "user not found" in str(e).lower() or "participant_id_invalid" in str(e).lower()
+        if gone:
+            g("forget")(chat_id, r[0])
+        else:
+            good.append(r)
+    return good
+
+
 async def is_admin(ctx, chat_id: int, user_id: int) -> bool:
     try:
         mb = await ctx.bot.get_chat_member(chat_id, user_id)
@@ -154,18 +175,18 @@ async def handle(update, ctx, chat, user, raw: str) -> bool:
     if re.fullmatch(r"данет( .*)?", low):
         await say(update, random.choice(["✅ Да", "❌ Нет", "🤷 Неопределённо"])); return True
     if low.startswith("жребий") or re.fullmatch(r"кто (?!я\b|ты\b|админ|быстрее|меня)(.+)", low):
-        pool = g("candidates")(chat.id, [ctx.bot.id])
+        pool = await valid_pool(ctx, chat.id, 1)
         if not pool:
             await say(update, "Я пока мало кого знаю в этой группе 😕"); return True
-        who = g("mention_row")(random.choice(pool))
+        who = g("mention_row")(pool[0])
         mm = re.fullmatch(r"кто (.+)", t, re.I)
         await say(update, f"🎯 {who}" if low.startswith("жребий") else f"🎯 {html.escape(mm.group(1).strip())}: {who}")
         return True
     if low.startswith("шипперим"):
-        pool = g("candidates")(chat.id, [ctx.bot.id])
+        pool = await valid_pool(ctx, chat.id, 2)
         if len(pool) < 2:
             await say(update, "Нужно хотя бы двое известных мне участников 😕"); return True
-        a, b = random.sample(pool, 2)
+        a, b = pool
         await say(update, f"💘 {g('mention_row')(a)} + {g('mention_row')(b)} = любовь! Шанс: {random.randint(1, 100)}%"); return True
     m = re.fullmatch(r"скажи (.+)", t, re.I | re.S)
     if m:
@@ -213,11 +234,12 @@ async def handle(update, ctx, chat, user, raw: str) -> bool:
 # ---------------------------------------------------------------- ферма ----
 async def farm(update, user) -> bool:
     now = int(time.time())
+    cd = int(FARM_COOLDOWN * g("premium").cdf(user.id))
     r = g("db_run")("SELECT last_ts FROM farm WHERE user_id = ?", (user.id,), "one")
-    if r and FARM_COOLDOWN - (now - int(r[0])) > 0:
-        await say(update, f"🌾 Урожай ещё не созрел. Следующая ферма через {g('format_wait')(FARM_COOLDOWN - (now - int(r[0])))}.")
+    if r and cd - (now - int(r[0])) > 0:
+        await say(update, f"🌾 Урожай ещё не созрел. Следующая ферма через {g('format_wait')(cd - (now - int(r[0])))}.")
         return True
-    got = random.randint(20, 100)
+    got = random.randint(20, 100) * g("premium").mult(user.id)
     g("coins_add")(user.id, got)
     g("db_run")("""INSERT INTO farm (user_id, last_ts) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET last_ts = excluded.last_ts""", (user.id, now))
     await say(update, f"🌾 {g('mention_user')(user)} собрал урожай: <b>+{got} MOGG</b>\nБаланс: {g('coins_get')(user.id)} MOGG")
