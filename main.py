@@ -30,6 +30,7 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
+import fun
 import iris_cmds
 import premium
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Update, User, WebAppInfo
@@ -746,8 +747,14 @@ def format_wait(seconds: int) -> str:
 
 
 # -------------------------------------------------------------- помощники --
+NICKS: dict = {}  # user_id -> ник, который человек поставил себе командой «+ник»
+
+
 def mention(user_id: int, username: str | None, first_name: str | None) -> str:
-    """@username, а если его нет — кликабельное имя по ID."""
+    """Ник (если поставил «+ник»), иначе @username, а если его нет — кликабельное имя по ID."""
+    nick = NICKS.get(user_id)
+    if nick:
+        return f'<a href="tg://user?id={user_id}">{html.escape(nick)}</a>'
     if username:
         return "@" + html.escape(username)
     name = html.escape(first_name or "Участник")
@@ -927,7 +934,15 @@ def build_help() -> str:
         "• Кто я / Кто ты — анкета, Моя стата, Стата / Топ [сутки|неделя|месяц|вся]\n"
         "• Рандом, Инфа …, Выбери … или …, Данет, Жребий, Кто …, Шипперим, Скажи …, Пинг\n"
         "• Общий сбор — позвать всех\n"
+        "• +ник Клауд — бот всегда называет тебя так вместо @юзернейма; -ник — сбросить, Ники — список\n"
         "• Для админов: Бан, Разбан, Кик, Мут, Размут, Варн, -Варн, Варны, Закреп, Открепить, -Смс\n\n"
+        "<b>Казино и игры на MOGG</b>\n"
+        "• Монетка 100 орел · Кубы 100 · Слоты 100 · Рулетка 100 красное · КНБ 100 камень\n"
+        "• Блэкджек 100 — потом «Еще» / «Хватит»\n"
+        "• Битва 100 — ответом на сообщение, соперник пишет «Битва да»\n"
+        "• Передать 100 @ник, Ограбить (раз в час, 40% успеха), Богачи — топ MOGG\n"
+        "• Гороскоп, Правда или действие, Магический шар …\n"
+        "• Ставка от 10 до 5000 MOGG, можно «все»\n\n"
         "<b>Игры (награда в MOGG-коинах)</b>\n"
         "• Кто быстрее — вопрос (можно: скорость / логика / музыка)\n"
         "• /fast — задание на скорость\n"
@@ -3276,6 +3291,7 @@ def main() -> None:
     db_init()
     setup_miniapp()
     premium.init(globals())
+    fun.init(globals())
 
     app = Application.builder().token(token).post_init(post_init).build()
 
