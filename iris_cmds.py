@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 
 from telegram import ChatPermissions
 
+import fun
+
 G = None  # словарь main.py, ставится из main
 U = namedtuple("U", "id username first_name")
 _ready = False
@@ -153,6 +155,12 @@ async def handle(update, ctx, chat, user, raw: str) -> bool:
     low = t.lower().replace("ё", "е")
     low = re.sub(r"\s+", " ", low)
     uid = user.id
+
+    # ---- ники (+ник) и мини-игры на MOGG (fun.py)
+    if fun.G is None:
+        fun.G = G
+    if await fun.handle(update, ctx, chat, user, t, low):
+        return True
 
     # ---- пинг и простые ответы
     simple = {"пинг": "Понг 🏓", "кинг": "Конг 🦍", "пиу": "Пау 💥", "бот": "На месте 🤖"}
