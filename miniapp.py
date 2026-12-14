@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
 
+import economy
+
 log = logging.getLogger("mogg-bot.app")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -52,10 +54,19 @@ RARITIES = {
     "legendary": ("Легендарная", "#ffc23c"),
     "exclusive": ("Эксклюзив",   "#ff7ad9"),
 }
-# сколько MOGG возвращается, если рамка из кейса уже есть
-DUP_REFUND = {"common": 100, "uncommon": 200, "rare": 350, "epic": 600, "mythic": 1000, "legendary": 2000, "exclusive": 1500, "base": 0}
+# Если рамка уже есть, возвращается ЧАСТЬ цены кейса (в процентах от цены), а не фиксированная сумма.
+# Так возврат никогда не превышает цену кейса и дубликаты нельзя «фармить». Хочешь вообще без возврата: поставь 0 во всех.
+FREE_DUP_BASE = 1000   # от какой суммы считается возврат за повтор из бесплатных кейсов и подарков
+DUP_REFUND_PCT = {"common": 0.10, "uncommon": 0.15, "rare": 0.25, "epic": 0.35, "mythic": 0.45, "legendary": 0.50, "exclusive": 0.50, "base": 0}
 
-CASE_PRICE = 500
+
+def dup_refund(skin_key: str, price: int = 0) -> int:
+    """Сколько MOGG вернуть за уже имеющуюся рамку. price — цена кейса (0 — бесплатный кейс или подарок: считаем от FREE_DUP_BASE)."""
+    pct = DUP_REFUND_PCT.get(SKINS[skin_key]["rarity"], 0)
+    return int((price or FREE_DUP_BASE) * pct)
+
+CASE_PRICE = 5000          # цена обычного кейса: нужно именно нафармить (≈15 минут активной игры)
+ADVENT_COINS_SCALE = 1.0   # множитель монет в календаре (1 = как задумано, 0.5 = вдвое меньше)
 ADMIN_USERNAMES = {"fafklaf"}                       # только этот ник видит вкладку «Управление»
 ADMIN_IDS = {int(x) for x in os.environ.get("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}
 
@@ -89,7 +100,7 @@ CASES = [
      "items": [("raccoon", 75), ("snow_leopard", 11), ("gloomy_moon", 7), ("blood_web", 4), ("ice_miyabi", 2), ("fire", 1)]},
     {"key": "games", "cat": "games", "title": "Игры", "subtitle": "6 рамок: когти, знамя, неон, блоки", "price": CASE_PRICE, "status": "open",
      "items": [("g3_blocks", 45), ("g6_capsule", 25), ("g4_adventure", 15), ("g5_neon", 9), ("g2_torn", 5), ("g1_immortal", 1)]},
-    {"key": "dota", "cat": "games", "title": "Dota", "subtitle": "Бессмертный коготь и Рваное знамя", "price": 700, "status": "open",
+    {"key": "dota", "cat": "games", "title": "Dota", "subtitle": "Бессмертный коготь и Рваное знамя", "price": 7000, "status": "open",
      "items": [("g2_torn", 85), ("g1_immortal", 15)]},
     {"key": "newyear", "cat": "newyear", "title": "Новый год", "subtitle": "гирлянда, венок, Дед Мороз, мороз, шары", "price": CASE_PRICE, "status": "open",
      "items": [("n1_garland", 45), ("n4_candy", 25), ("n2_wreath", 15), ("n6_baubles", 9), ("n5_frost", 5), ("n3_santa", 1)]},
@@ -115,6 +126,8 @@ ADVENT = {
     26: ("coins", 900), 27: ("case", 2), 28: ("coins", 1000), 29: ("coins", 1000), 30: ("case", 3),
     31: ("skin", "essence"),
 }
+# монеты в календаре уменьшены (кейсы и рамки остались как были); уже полученные награды не меняются
+ADVENT = {d: (k, int(round(v * ADVENT_COINS_SCALE, -1)) if k == "coins" else v) for d, (k, v) in ADVENT.items()}
 
 CARD_VERSION = "v2"
 APP_BUILD = "r10-promo-games"
@@ -271,7 +284,7 @@ def open_cases_multi(uid: int, case_key: str, use_free: bool, count: int):
             new = give_skin(uid, skin)
             refund = 0
             if not new:
-                refund = DUP_REFUND.get(SKINS[skin]["rarity"], 0)
+                refund = dup_refund(skin, case["price"])
                 if refund:
                     B.coins_add(uid, refund)
                 refund_total += refund
@@ -299,7 +312,7 @@ def open_case(uid: int, case_key: str, use_free: bool):
         new = give_skin(uid, skin)
         refund = 0
         if not new:
-            refund = DUP_REFUND.get(SKINS[skin]["rarity"], 0)
+            refund = dup_refund(skin, case["price"])
             if refund:
                 B.coins_add(uid, refund)
         reel, win_index = build_reel(case, skin)
@@ -342,7 +355,7 @@ def advent_claim(uid: int, day: int):
             new = give_skin(uid, val)
             result.update({"skin": val, "title": SKINS[val]["title"], "rarity": SKINS[val]["rarity"], "new": new})
             if not new:
-                refund = DUP_REFUND.get(SKINS[val]["rarity"], 0)
+                refund = dup_refund(val)
                 B.coins_add(uid, refund); result["refund"] = refund
         B.db_run("INSERT INTO advent_claims (user_id, day, kind, value, ts) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, day) DO NOTHING",
                  (uid, day, kind, str(val), int(time.time())))
@@ -417,7 +430,7 @@ def grant(uid: int, rw: dict) -> list:
                 if give_skin(uid, sk):
                     out.append(f"🖼 рамка «{SKINS[sk]['title']}»")
                 else:
-                    refund = DUP_REFUND.get(SKINS[sk]["rarity"], 0)
+                    refund = dup_refund(sk)
                     if refund:
                         B.coins_add(uid, refund)
                     out.append(f"🖼 «{SKINS[sk]['title']}» уже была: +{refund} MOGG")
@@ -606,7 +619,7 @@ GAMES = {
     "reaction": {"title": "Реакция",     "icon": "⚡", "per": 1,  "rate": 100, "cap": 120, "min_s": 5},
     "memory":   {"title": "Мемори",      "icon": "🃏", "per": 1,  "rate": 100, "cap": 100, "min_s": 10},
 }
-GAMES_DAILY_CAP = 2500
+GAMES_DAILY_CAP = economy.DAILY_CAP   # общий дневной лимит с играми в чате (см. economy.py)
 _sessions = {}
 
 
