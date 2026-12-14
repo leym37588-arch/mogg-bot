@@ -30,7 +30,9 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
+import economy
 import fun
+import groups
 import iris_cmds
 import premium
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Update, User, WebAppInfo
@@ -81,6 +83,7 @@ DAILY_COOLDOWN_SECONDS = 24 * 60 * 60
 DAILY_MIN, DAILY_MAX = 10, 50
 
 # --- MOGG-коины: награды за игры ---
+# Кейс стоит 5000 MOGG (miniapp.CASE_PRICE), примерно 15 минут активной игры. Защита от накрутки: economy.DAILY_CAP в сутки.
 REWARD_FAST = 100
 REWARD_CAPTCHA = 100       # максимум за капчу (быстрый ответ)
 
@@ -747,6 +750,7 @@ def format_wait(seconds: int) -> str:
 
 
 # -------------------------------------------------------------- помощники --
+BOT_USERNAME = ""  # ставится при запуске, нужен для кнопки «Добавить в группу»
 NICKS: dict = {}  # user_id -> ник, который человек поставил себе командой «+ник»
 
 
@@ -943,6 +947,9 @@ def build_help() -> str:
         "• Передать 100 @ник, Ограбить (раз в час, 40% успеха), Богачи — топ MOGG\n"
         "• Гороскоп, Правда или действие, Магический шар …\n"
         "• Ставка от 10 до 5000 MOGG, можно «все»\n\n"
+        "<b>Группы</b>\n"
+        "• Настройки — что включено в этой группе; админам: Казино выкл, Ограбления выкл, Рейтинг групп вкл\n"
+        "• Группа — сводка и место среди групп, Топ групп — общий рейтинг, Пригласить — ссылка на бота\n\n"
         "<b>Игры (награда в MOGG-коинах)</b>\n"
         "• Кто быстрее — вопрос (можно: скорость / логика / музыка)\n"
         "• /fast — задание на скорость\n"
@@ -1508,9 +1515,11 @@ async def launch_game(update, context, chat, user, kind, intro, seconds, timeout
 
 
 async def award_win(update: Update, user, reward: int, what: str = "оказался быстрее всех!", tail: str = "") -> None:
-    reward = reward * premium.mult(user.id)
-    coins_add(user.id, reward)
-    await say(update, f"🏆 {mention_user(user)} {what} +{reward} MOGG.{tail}")
+    reward = economy.earn(user.id, reward)  # с учётом дневного лимита и премиума
+    if reward:
+        await say(update, f"🏆 {mention_user(user)} {what} +{reward} MOGG.{tail}")
+    else:
+        await say(update, f"🏆 {mention_user(user)} {what} Но дневной лимит монет за игры ({economy.DAILY_CAP}) уже набран, завтра снова.{tail}")
 
 
 # ---- банки заданий
@@ -2271,13 +2280,13 @@ async def battle_next(bot, game) -> None:
     finish_game(game["chat_id"])
     head = f"🏁 <b>Муз-баттл окончен!</b>\n{p1[2]}: {s1} · {p2[2]}: {s2}\n"
     if s1 == s2:
-        coins_add(p1[0], REWARD_BATTLE_TIE * premium.mult(p1[0]))
-        coins_add(p2[0], REWARD_BATTLE_TIE * premium.mult(p2[0]))
-        tail = f"🤝 Ничья! Каждому +{REWARD_BATTLE_TIE} MOGG."
+        economy.earn(p1[0], REWARD_BATTLE_TIE)
+        economy.earn(p2[0], REWARD_BATTLE_TIE)
+        tail = f"🤝 Ничья! Каждому +{REWARD_BATTLE_TIE} MOGG (в пределах дневного лимита)."
     else:
         winner = p1 if s1 > s2 else p2
-        coins_add(winner[0], REWARD_BATTLE_WIN * premium.mult(winner[0]))
-        tail = f"🏆 Победил {winner[1]}! +{REWARD_BATTLE_WIN} MOGG."
+        economy.earn(winner[0], REWARD_BATTLE_WIN)
+        tail = f"🏆 Победил {winner[1]}! +{REWARD_BATTLE_WIN} MOGG (в пределах дневного лимита)."
     await bot.send_message(game["chat_id"], head + tail, parse_mode=ParseMode.HTML)
 
 
@@ -2478,8 +2487,8 @@ async def phone_finish(bot, game) -> None:
         else:
             lines.append(f"{icons[i]} {name}: пропустил(а)")
     for uid in {c[0] for c in answered}:
-        coins_add(uid, REWARD_PHONE * premium.mult(uid))
-    lines.append(f"\n🎁 Каждому, кто ответил, +{REWARD_PHONE} MOGG.")
+        economy.earn(uid, REWARD_PHONE)
+    lines.append(f"\n🎁 Каждому, кто ответил, +{REWARD_PHONE} MOGG (в пределах дневного лимита).")
     await bot.send_message(game["chat_id"], "\n".join(lines), parse_mode=ParseMode.HTML)
 
 
@@ -2952,6 +2961,7 @@ def menu_keyboard() -> InlineKeyboardMarkup:
             ],
             [InlineKeyboardButton("📖 Команды", callback_data="help")],
         ]
+        + ([[InlineKeyboardButton("➕ Добавить в группу", url=f"https://t.me/{BOT_USERNAME}?startgroup=true")]] if BOT_USERNAME else [])
     )
 
 
@@ -2966,7 +2976,8 @@ def menu_text(user_id: int) -> str:
         "MOGG-коины выигрываются в играх в группе (/fast, /капча, /число, /эмодзи, "
         "«Кто быстрее», «Испорченный телефон», муз-баттл и другие). Здесь их можно потратить:\n"
         "• на титулы: виден рядом с твоим именем в группе, которую ты выберешь;\n"
-        "• на платные РП-команды: покупаются один раз и работают во всех группах."
+        "• на платные РП-команды: покупаются один раз и работают во всех группах.\n\n"
+        "➕ Добавь меня в свою группу кнопкой ниже: +2000 MOGG, если там от 10 человек. У каждой группы свой топ и свои игры."
     )
 
 
@@ -3237,7 +3248,9 @@ async def heartbeat():
 
 
 async def post_init(app: Application):
+    global BOT_USERNAME
     me = await app.bot.get_me()
+    BOT_USERNAME = me.username or ""
     log.info("Подключение к Telegram успешно: @%s (id %s)", me.username, me.id)
 
     # Если раньше был включён webhook, polling не получит сообщения.
@@ -3292,6 +3305,8 @@ def main() -> None:
     setup_miniapp()
     premium.init(globals())
     fun.init(globals())
+    groups.init(globals())
+    economy.init(globals())
 
     app = Application.builder().token(token).post_init(post_init).build()
 
@@ -3312,6 +3327,7 @@ def main() -> None:
     )
     # Все сообщения в группах (включая команды со слэшем: /fast, /капча ...)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS, on_group_message), group=1)
+    groups.register(app)  # приветствие и награда, когда бота добавляют в новую группу
     app.add_error_handler(on_error)
 
     log.info("Запускаю polling...")
