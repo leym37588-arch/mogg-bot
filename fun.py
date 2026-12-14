@@ -14,6 +14,8 @@ import re
 import time
 from collections import namedtuple
 
+import groups
+
 G = None
 P = namedtuple("P", "id username first_name")
 
@@ -25,12 +27,17 @@ BJ_TIMEOUT = 180       # блэкджек: сколько можно думат�
 DUEL_TIMEOUT = 120     # битва на ставку: сколько ждать ответ
 ROB_COOLDOWN = 3600    # ограбление раз в час
 ROB_CHANCE = 0.40
+ROB_MAX_LOOT = 1000
+TRANSFER_FEE = 0.10     # комиссия за перевод (сгорает)
+TRANSFER_MIN = 10
+TRANSFER_DAILY = 5000   # сколько MOGG можно отправить в сутки
 
 _ready = False
 _last_bet = {}   # user_id -> время последней ставки
 _duels = {}      # (chat_id, кому) -> (P кто, ставка, время)
 _bj = {}         # (chat_id, user_id) -> состояние блэкджека
 _rob_last = {}   # user_id -> время последнего ограбления
+_sent = {}       # user_id -> (день, сколько уже отправил)
 
 
 def g(name):
@@ -389,14 +396,23 @@ async def transfer(update, ctx, chat, user, t: str, amount: int):
     if tgt.id == user.id or tgt.id == ctx.bot.id:
         await say(update, "Себе и боту переводить нет смысла 🙂")
         return True
-    if amount < 1:
-        await say(update, "Сумма должна быть больше нуля.")
+    if amount < TRANSFER_MIN:
+        await say(update, f"Минимальный перевод: {TRANSFER_MIN} MOGG.")
+        return True
+    day = int(time.time() // 86400)
+    d, total = _sent.get(user.id, (day, 0))
+    if d != day:
+        total = 0
+    if total + amount > TRANSFER_DAILY:
+        await say(update, f"Лимит переводов: {money(TRANSFER_DAILY)} MOGG в сутки, ты уже отправил {money(total)}.")
         return True
     if not g("coins_spend")(user.id, amount):
         await say(update, f"Не хватает MOGG. У тебя: {money(g('coins_get')(user.id))}.")
         return True
-    g("coins_add")(tgt.id, amount)
-    await say(update, f"💸 {mu(user)} передал {g('iris_cmds').men(tgt)} <b>{money(amount)} MOGG</b>")
+    fee = max(1, int(amount * TRANSFER_FEE))
+    _sent[user.id] = (day, total + amount)
+    g("coins_add")(tgt.id, amount - fee)
+    await say(update, f"💸 {mu(user)} передал {g('iris_cmds').men(tgt)} <b>{money(amount - fee)} MOGG</b> (комиссия {fee})")
     return True
 
 
@@ -413,23 +429,23 @@ async def rob(update, ctx, chat, user, t: str):
         await say(update, "Себя и бота грабить не получится 😄")
         return True
     victim, mine = g("coins_get")(tgt.id), g("coins_get")(user.id)
-    if victim < 200:
+    if victim < 1000:
         await say(update, "У жертвы слишком мало MOGG, овчинка выделки не стоит.")
         return True
-    if mine < 100:
-        await say(update, "Нужно хотя бы 100 MOGG, чтобы заплатить штраф, если поймают.")
+    if mine < 300:
+        await say(update, "Нужно хотя бы 300 MOGG, чтобы заплатить штраф, если поймают.")
         return True
     _rob_last[user.id] = time.time()
     them = g("iris_cmds").men(tgt)
     if random.random() < ROB_CHANCE:
-        loot = min(1000, max(1, int(victim * random.uniform(0.05, 0.15))))
+        loot = min(ROB_MAX_LOOT, max(1, int(victim * random.uniform(0.05, 0.15))))
         if g("coins_spend")(tgt.id, loot):
             g("coins_add")(user.id, loot)
             await say(update, f"🥷 {mu(user)} ограбил {them} на <b>{money(loot)} MOGG</b>!")
             return True
         await say(update, "Жертва успела всё потратить 😅")
         return True
-    fine = min(150, mine)
+    fine = min(300, mine)
     if g("coins_spend")(user.id, fine):
         g("coins_add")(tgt.id, fine)
     await say(update, f"🚨 {mu(user)} попался при ограблении {them} и заплатил штраф <b>{fine} MOGG</b>.")
@@ -541,13 +557,21 @@ async def handle(update, ctx, chat, user, t: str, low: str) -> bool:
     if low in ("еще", "ещё", "взять", "хватит", "стоп", "достаточно", "стенд"):
         return await bj_move(update, chat, user, low)
 
-    m = re.fullmatch(r"(?:монетка|монета)(?: (орел|решка))?(?: " + BET + r")?(?: (орел|решка))?", low)
+    if re.match(r"(?:монетка|кубы|слоты|казино|рулетка|кнб|блэкджек|блекджек|битва)(?: |$)", low) \
+            and not groups.enabled(chat.id, "casino"):
+        await say(update, "⛔ В этой группе админ выключил казино и ставки.")
+        return True
+    if low.startswith("ограбить") and not groups.enabled(chat.id, "rob"):
+        await say(update, "⛔ В этой группе ограбления выключены админом.")
+        return True
+
+    m = re.fullmatch(r"(?:монетка)(?: (орел|решка))?(?: " + BET + r")?(?: (орел|решка))?", low)
     if m:
         return await coin(update, user, m.group(2), m.group(1) or m.group(3))
-    m = re.fullmatch(r"(?:кубы|кости|кубик|кубики)(?: " + BET + ")?", low)
+    m = re.fullmatch(r"(?:кубы)(?: " + BET + ")?", low)
     if m:
         return await dice(update, user, m.group(1))
-    m = re.fullmatch(r"(?:слоты|слот|казино|автомат)(?: " + BET + ")?", low)
+    m = re.fullmatch(r"(?:слоты|казино)(?: " + BET + ")?", low)
     if m:
         return await slots(update, user, m.group(1))
     m = re.fullmatch(r"рулетка(?: " + BET + r")?(?: (красное|красный|черное|черный|чет|четное|нечет|нечетное|зеро|\d{1,2}))?", low)
@@ -556,7 +580,7 @@ async def handle(update, ctx, chat, user, t: str, low: str) -> bool:
     m = re.fullmatch(r"кнб(?: " + BET + r")?(?: (камень|ножницы|бумага))?", low)
     if m:
         return await rps(update, user, m.group(1), m.group(2))
-    m = re.fullmatch(r"(?:блэкджек|блекджек|очко)(?: " + BET + ")?", low)
+    m = re.fullmatch(r"(?:блэкджек|блекджек)(?: " + BET + ")?", low)
     if m:
         return await bj_start(update, chat, user, m.group(1))
 
