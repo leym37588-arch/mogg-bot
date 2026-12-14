@@ -3328,6 +3328,7 @@ def main() -> None:
     # Все сообщения в группах (включая команды со слэшем: /fast, /капча ...)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS, on_group_message), group=1)
     groups.register(app)  # приветствие и награда, когда бота добавляют в новую группу
+    economy.register(app)  # /resetcoins: обнуление MOGG (только владелец, с подтверждением)
     app.add_error_handler(on_error)
 
     log.info("Запускаю polling...")
