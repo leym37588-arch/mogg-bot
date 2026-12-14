@@ -176,7 +176,7 @@ async def on_cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             new = mini.give_skin(uid, key)
             refund = 0
             if not new:
-                refund = mini.DUP_REFUND.get(mini.SKINS[key]["rarity"], 0)
+                refund = mini.dup_refund(key)
                 g("coins_add")(uid, refund)
             g("db_run")("UPDATE premium SET frame_pending = 0 WHERE user_id = ?", (uid,))
             await q.answer("Готово!")
