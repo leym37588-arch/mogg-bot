@@ -7,6 +7,9 @@
 
 import time
 
+from telegram import Update
+from telegram.ext import CommandHandler, ContextTypes, filters
+
 DAILY_CAP = 15000   # сколько MOGG в сутки можно набрать играми (это 3 кейса; без учёта премиум-множителя ×2/×3)
 
 G = None
@@ -47,3 +50,57 @@ def earn(uid: int, base: int) -> int:
     total = got * g("premium").mult(uid)
     g("coins_add")(uid, total)
     return total
+
+
+# ---------------------------------------------------- обнуление MOGG (только владелец) ----
+RESET_CONFIRM_SECONDS = 90
+_pending = {}  # user_id -> когда запросил обнуление
+
+
+def is_owner(user) -> bool:
+    mini = G.get("miniapp")
+    return bool(mini is not None and mini.is_admin({"id": user.id, "username": user.username}))
+
+
+def coins_stats():
+    row = g("db_run")("SELECT COUNT(*), COALESCE(SUM(balance), 0) FROM coins WHERE balance <> 0", (), "one")
+    return int(row[0]), int(row[1])
+
+
+def reset_all_coins() -> tuple:
+    """Обнуляет MOGG у всех. Перед этим делает копию таблицы coins_backup_<время>, чтобы можно было вернуть."""
+    players, total = coins_stats()
+    name = f"coins_backup_{int(time.time())}"
+    g("db_run")(f"CREATE TABLE {name} AS SELECT user_id, balance FROM coins")
+    g("db_run")("UPDATE coins SET balance = 0")
+    return players, total, name
+
+
+async def cmd_resetcoins(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if user is None or not is_owner(user):
+        return
+    players, total = coins_stats()
+    _pending[user.id] = time.time()
+    await update.effective_message.reply_text(
+        f"⚠️ Это обнулит MOGG у ВСЕХ игроков: {players} чел., всего {total} MOGG.\n"
+        f"Рамки, кейсы, аура и титулы не тронутся. Перед обнулением я сохраню копию балансов.\n\n"
+        f"Чтобы подтвердить, отправь /resetcoins_confirm в течение {RESET_CONFIRM_SECONDS} секунд.")
+
+
+async def cmd_resetcoins_confirm(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if user is None or not is_owner(user):
+        return
+    asked = _pending.pop(user.id, 0)
+    if time.time() - asked > RESET_CONFIRM_SECONDS:
+        await update.effective_message.reply_text("Сначала отправь /resetcoins, потом подтверди в течение 90 секунд.")
+        return
+    players, total, backup = reset_all_coins()
+    await update.effective_message.reply_text(
+        f"✅ Готово: обнулено {players} игроков, всего было {total} MOGG.\nКопия балансов в таблице:\n{backup}")
+
+
+def register(app) -> None:
+    app.add_handler(CommandHandler("resetcoins", cmd_resetcoins, filters=filters.ChatType.PRIVATE))
+    app.add_handler(CommandHandler("resetcoins_confirm", cmd_resetcoins_confirm, filters=filters.ChatType.PRIVATE))
