@@ -1,0 +1,49 @@
+"""MOGG BOT — экономика: общий дневной лимит заработка MOGG.
+
+Монеты из игр в чате и из мини-игр в приложении считаются вместе: больше DAILY_CAP в сутки (до премиум-множителя)
+человек на них не заработает. Ферма, подарки, промокоды и календарь в лимит не входят.
+Чтобы сделать фарм тяжелее или легче, меняй DAILY_CAP и награды (REWARD_* в main.py, GAMES в miniapp.py).
+"""
+
+import time
+
+DAILY_CAP = 15000   # сколько MOGG в сутки можно набрать играми (это 3 кейса; без учёта премиум-множителя ×2/×3)
+
+G = None
+
+
+def g(name):
+    return G[name]
+
+
+def init(glob) -> None:
+    global G
+    G = glob
+    g("db_run")("""CREATE TABLE IF NOT EXISTS game_earn (
+        user_id BIGINT NOT NULL, day BIGINT NOT NULL, coins BIGINT NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, day))""")
+
+
+def today() -> int:
+    return int((time.time() + int(g("TZ_OFFSET_HOURS")) * 3600) // 86400)
+
+
+def used(uid: int) -> int:
+    r = g("db_run")("SELECT coins FROM game_earn WHERE user_id = ? AND day = ?", (uid, today()), "one")
+    return int(r[0]) if r else 0
+
+
+def left(uid: int) -> int:
+    return max(0, DAILY_CAP - used(uid))
+
+
+def earn(uid: int, base: int) -> int:
+    """Начислить награду за игру с учётом дневного лимита и премиума. Возвращает, сколько MOGG реально выдано (0 — лимит)."""
+    got = min(int(base), left(uid))
+    if got <= 0:
+        return 0
+    g("db_run")("INSERT INTO game_earn (user_id, day, coins) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id, day) DO UPDATE SET coins = game_earn.coins + excluded.coins", (uid, today(), got))
+    total = got * g("premium").mult(uid)
+    g("coins_add")(uid, total)
+    return total
