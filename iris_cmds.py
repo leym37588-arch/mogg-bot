@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from telegram import ChatPermissions
 
 import fun
+import groups
 
 G = None  # словарь main.py, ставится из main
 U = namedtuple("U", "id username first_name")
@@ -157,6 +158,10 @@ async def handle(update, ctx, chat, user, raw: str) -> bool:
     uid = user.id
 
     # ---- ники (+ник) и мини-игры на MOGG (fun.py)
+    if groups.G is None:
+        groups.G = G
+    if await groups.handle(update, ctx, chat, user, low):  # настройки группы, топ групп, пригласить
+        return True
     if fun.G is None:
         fun.G = G
     if await fun.handle(update, ctx, chat, user, t, low):
