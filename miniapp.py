@@ -992,7 +992,10 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "MoggApp/1.0"
-    protocol_version = "HTTP/1.1"
+    # ИСПРАВЛЕНИЕ утечки потоков: HTTP/1.0 закрывает соединение после каждого ответа,
+    # а timeout не даёт зависшим соединениям держать поток вечно.
+    protocol_version = "HTTP/1.0"
+    timeout = 10
 
     def log_message(self, fmt, *args):  # не засоряем логи
         pass
@@ -1182,6 +1185,8 @@ def _keepalive_loop(url: str, every: int = 240):
 
 class QuietServer(ThreadingHTTPServer):
     """Не засоряет лог обрывами соединения (проверки платформы, закрытие страницы)."""
+    daemon_threads = True
+
     def handle_error(self, request, client_address):
         import sys
         exc = sys.exc_info()[1]
@@ -1213,8 +1218,3 @@ def stop_server():
     global _server
     if _server:
         _server.shutdown(); _server.server_close(); _server = None
-
-
-# Фикс: закрываем соединения после ответа и не держим зависшие потоки
-Handler.protocol_version = "HTTP/1.0"
-Handler.timeout = 10
