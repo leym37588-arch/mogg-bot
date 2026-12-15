@@ -1213,3 +1213,8 @@ def stop_server():
     global _server
     if _server:
         _server.shutdown(); _server.server_close(); _server = None
+
+
+# Фикс: закрываем соединения после ответа и не держим зависшие потоки
+Handler.protocol_version = "HTTP/1.0"
+Handler.timeout = 10
