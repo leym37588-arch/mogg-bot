@@ -247,12 +247,18 @@ async def handle(update, ctx, chat, user, raw: str) -> bool:
 # ---------------------------------------------------------------- ферма ----
 async def farm(update, user) -> bool:
     now = int(time.time())
-    cd = int(FARM_COOLDOWN * g("premium").cdf(user.id))
+    mini = g("miniapp") if g("MINIAPP_OK") else None
+    cd = FARM_COOLDOWN * g("premium").cdf(user.id)
+    if mini:
+        cd = mini.farm_cooldown(user.id, cd)   # апгрейд фермы из магазина
+    cd = int(cd)
     r = g("db_run")("SELECT last_ts FROM farm WHERE user_id = ?", (user.id,), "one")
     if r and cd - (now - int(r[0])) > 0:
         await say(update, f"🌾 Урожай ещё не созрел. Следующая ферма через {g('format_wait')(cd - (now - int(r[0])))}.")
         return True
-    got = random.randint(20, 100) * g("premium").mult(user.id)
+    got = random.randint(50, 250) * g("premium").mult(user.id)   # ×3 к прежним 20–100, как и все награды
+    if mini:
+        got = mini.farm_reward(user.id, got)   # буст фермы, апгрейд и бонус питомца
     g("coins_add")(user.id, got)
     g("db_run")("""INSERT INTO farm (user_id, last_ts) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET last_ts = excluded.last_ts""", (user.id, now))
     await say(update, f"🌾 {g('mention_user')(user)} собрал урожай: <b>+{got} MOGG</b>\nБаланс: {g('coins_get')(user.id)} MOGG")
