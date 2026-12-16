@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>MOGG HUB</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#0b0d14;--card:#151826;--card2:#1b1f31;--line:#262b42;--txt:#e9ecf5;--mut:#8a93ad;--acc:#7c5cff;--acc2:#ff5c9d;--ok:#4ade80;--bad:#ff5470;--gold:#ffc23c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,"Segoe UI",Roboto,system-ui,sans-serif;overscroll-behavior:none}
+body{padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:linear-gradient(#0b0d14ee,#0b0d14cc);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header b{font-size:18px;letter-spacing:.5px;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;color:transparent}
+#bal{background:var(--card2);border:1px solid var(--line);border-radius:20px;padding:6px 12px;font-weight:700;color:var(--gold)}
+main{padding:14px;max-width:760px;margin:0 auto}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;background:#0e1120f2;backdrop-filter:blur(10px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;color:var(--mut);padding:9px 2px 8px;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
+nav button i{font-style:normal;font-size:21px}
+nav button.on{color:#fff}nav button.on i{filter:drop-shadow(0 0 8px var(--acc))}
+h2{margin:18px 2px 10px;font-size:16px}h2:first-child{margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:10px;align-items:center}.sp{justify-content:space-between}.grow{flex:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;text-align:center;position:relative;cursor:pointer;transition:.15s}
+.tile:active{transform:scale(.97)}
+.tile img{width:100%;aspect-ratio:1;object-fit:contain;display:block}
+.tile .t{font-weight:700;font-size:13px;margin-top:6px}.tile .s{font-size:11px;color:var(--mut)}
+.tile.lock img{filter:grayscale(1) brightness(.45)}
+.badge{position:absolute;top:8px;left:8px;font-size:10px;font-weight:800;padding:2px 7px;border-radius:10px;background:#0009}
+.btn{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;border:0;border-radius:12px;padding:10px 14px;font-weight:700;font-size:14px;cursor:pointer}
+.btn.sm{padding:6px 10px;font-size:12px;border-radius:9px}.btn.ghost{background:var(--card2);border:1px solid var(--line)}
+.btn.gold{background:linear-gradient(135deg,#ffb020,#ff7a1a)}.btn.bad{background:#3a1520;border:1px solid #6a2335;color:#ff8fa1}
+.btn:disabled{opacity:.45}
+input,select,textarea{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:10px;font-size:14px;font-family:inherit}
+select[multiple]{height:130px}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:8px}
+.chip{flex:none;padding:6px 12px;border-radius:16px;background:var(--card2);border:1px solid var(--line);font-size:12px;color:var(--mut);cursor:pointer}
+.chip.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.bar{height:10px;border-radius:6px;background:#0007;overflow:hidden}.bar>div{height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));border-radius:6px;transition:width .6s}
+.mut{color:var(--mut);font-size:12px}.big{font-size:22px;font-weight:800}.gold{color:var(--gold)}
+.toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:200;background:#10131f;border:1px solid var(--line);padding:10px 16px;border-radius:12px;font-size:14px;max-width:90vw;box-shadow:0 8px 30px #000a;animation:tin .25s}
+.toast.err{border-color:var(--bad);color:#ffb3c0}.toast.ok{border-color:var(--ok)}
+@keyframes tin{from{opacity:0;transform:translate(-50%,-10px)}}
+.ov{position:fixed;inset:0;z-index:100;background:#05060bf0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;overflow:auto}
+.ov .x{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;font-size:22px;background:#fff1;border:0;color:#fff;width:38px;height:38px;border-radius:19px}
+.modal{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;max-width:420px;width:100%;text-align:center}
+.reelw{position:relative;width:100%;max-width:520px;height:120px;overflow:hidden;border-radius:14px;background:#0c0f1b;border:1px solid var(--line)}
+.reelw:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:3px;margin-left:-1px;background:var(--gold);box-shadow:0 0 12px var(--gold);z-index:2}
+.reel{display:flex;height:100%;will-change:transform}
+.ri{flex:none;width:100px;margin:6px 4px;border-radius:12px;background:var(--card2);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;text-align:center;padding:4px;border:1px solid var(--line)}
+.ri span{font-size:30px}
+.look{position:relative;width:288px;height:342px;border-radius:18px;overflow:hidden;background:linear-gradient(#171a2b,#0a0b12);margin:0 auto;border:1px solid var(--line)}
+.look img{position:absolute}
+.look .fr{left:12.5%;top:3.95%;width:75%}.look .pt{left:25.5%;top:14.9%;width:49%;border-radius:50%}.look .lp{left:74%;top:14.5%;width:25%}
+.look:after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 60%,#000a)}
+.petimg{width:100%;max-width:220px;aspect-ratio:1;object-fit:contain}
+.glow{filter:drop-shadow(0 0 14px var(--c))}
+.hatchbg{position:fixed;inset:0;background:radial-gradient(circle at 50% 45%,var(--c,#7c5cff)55,transparent 60%),#05060b}
+.gbox{width:100%;display:flex;flex-direction:column;align-items:center;gap:10px}
+.dpad{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(2,56px);gap:6px;margin-top:6px}
+.dpad button,.gbtn{background:#ffffff14;border:1px solid #fff2;border-radius:14px;color:#fff;font-size:22px}
+.gbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.gbtn{padding:12px 18px;min-width:60px}
+canvas{touch-action:none}
+.t2048{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;background:#1b1f31;padding:8px;border-radius:14px;width:min(92vw,360px);aspect-ratio:1}
+.t2048 div{border-radius:9px;display:flex;align-items:center;justify-content:center;font-weight:900;background:#262b42;font-size:clamp(16px,6vw,28px)}
+.mem{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:min(92vw,360px)}
+.mem div{aspect-ratio:1;border-radius:12px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:flex;align-items:center;justify-content:center;font-size:30px;cursor:pointer;transition:.25s}
+.mem div.f{background:var(--card2);transform:rotateY(0)}.mem div.d{opacity:.3}
+.ach{border-left:3px solid var(--acc);padding-left:10px;margin:8px 0}
+code.k{background:#0008;border:1px dashed var(--acc);padding:4px 8px;border-radius:8px;font-size:15px;letter-spacing:1px;user-select:all}
+table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+.ref-hero{text-align:center;background:linear-gradient(160deg,#1b1f31,#241a3a);border-color:#3a2f66}
+.refnum{font-size:56px;font-weight:900;line-height:1.05;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;color:transparent}
+.refnum span{font-size:20px;-webkit-text-fill-color:var(--mut);color:var(--mut)}
+.tier{position:relative;overflow:hidden}.tier.locked{opacity:.6}.tier.ready{border-color:var(--gold);box-shadow:0 0 18px #ffc23c33}.tier.claimed{border-color:#1f4d33}
+.tier.big{background:linear-gradient(135deg,#2a2110,#1b1f31);border-color:var(--gold)}
+.tier .num{display:inline-block;min-width:34px;text-align:center;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:2px 8px;margin-right:8px;font-weight:800}
+.tier.ready .num{background:var(--gold);color:#111;border-color:var(--gold)}
+.rtext{margin:8px 0 8px;font-size:13px;color:#cfd5ea}
+.tile.sel{outline:2px solid var(--gold);box-shadow:0 0 14px #ffc23c55}
+.pickgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;max-height:52vh;overflow:auto;margin:12px 0}
+.pickgrid .tile{padding:6px}.pickgrid .t{font-size:11px}
+.gcard .bar{margin:8px 0 4px}
+</style>
+</head>
+<body>
+<header><b>MOGG HUB</b><span id="bal">…</span></header>
+<main id="view"><div class="card mut">Загрузка…</div></main>
+<nav id="tabs"></nav>
+<div id="layer"></div>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+try { tg && tg.ready(); tg && tg.expand(); tg && tg.setHeaderColor && tg.setHeaderColor('#0b0d14'); tg && tg.setBackgroundColor && tg.setBackgroundColor('#0b0d14'); } catch (e) {}
+const qp = new URLSearchParams(location.search);
+const INIT = (tg && tg.initData) ? tg.initData : (qp.get('dev') ? 'dev:' + qp.get('dev') + (qp.get('as') ? ':' + qp.get('as') : '') : '');
+const $ = (s, r = document) => r.querySelector(s);
+const el = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h !== undefined) e.innerHTML = h; return e; };
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => Number(n || 0).toLocaleString('ru');
+const rnd = n => Math.floor(Math.random() * n);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const haptic = (t = 'light') => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(t); } catch (e) {} };
+async function api(path, body) {
+  const opt = body === undefined ? { headers: { 'X-Tg-Init-Data': INIT } } :
+    { method: 'POST', headers: { 'X-Tg-Init-Data': INIT, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  let r; try { r = await fetch(path, opt); } catch (e) { throw new Error('Нет связи с сервером'); }
+  const j = await r.json().catch(() => ({ error: 'Ошибка ответа сервера' }));
+  if (!r.ok) throw new Error(j.error || 'Ошибка');
+  return j;
+}
+function toast(msg, kind) { const t = el('div', 'toast ' + (kind || ''), esc(msg)); document.body.append(t); setTimeout(() => t.remove(), 3200); }
+async function act(fn) { try { return await fn(); } catch (e) { toast(e.message, 'err'); } }
+function dur(s) { s = Math.max(0, Math.floor(s)); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}д ${h}ч` : h ? `${h}ч ${m}м` : `${m}м ${s % 60}с`; }
+let S = null, TAB = qp.get('tab') || 'games';
+const go = path => { location.href = path + location.hash; };
+const rc = r => (S && S.rarities[r] ? S.rarities[r].color : '#9aa4b2');
+const rn = r => (S && S.rarities[r] ? S.rarities[r].name : r);
+const TABS = [['games', '🎮', 'Игры'], ['daily', '🎁', 'Кейс'], ['shop', '🛒', 'Магазин'], ['pets', '🐾', 'Питомцы'], ['ref', '👥', 'Рефералы'], ['promo', '🎟', 'Промо']];
+async function load() { S = await api('/api/hub'); $('#bal').textContent = '💰 ' + fmt(S.balance); drawTabs(); render(); }
+function drawTabs() {
+  const tabs = TABS.concat(S.is_admin ? [['admin', '🛠', 'Управление']] : []);
+  $('#tabs').innerHTML = tabs.map(t => `<button data-t="${t[0]}" class="${TAB === t[0] ? 'on' : ''}"><i>${t[1]}</i>${t[2]}</button>`).join('');
+  $('#tabs').querySelectorAll('button').forEach(b => b.onclick = () => { TAB = b.dataset.t; drawTabs(); render(); window.scrollTo(0, 0); });
+}
+function setBal(n) { if (n != null) { S.balance = n; $('#bal').textContent = '💰 ' + fmt(n); } }
+function render() { (({ games: rGames, daily: rDaily, shop: rShop, pets: rPets, ref: rRef, promo: rPromo, admin: rAdmin })[TAB] || rGames)(); }
+const V = () => $('#view');
+function modal(html, onclose) {
+  const o = el('div', 'ov', '<button class="x">✕</button><div class="modal">' + html + '</div>');
+  $('#layer').append(o); const close = () => { o.remove(); onclose && onclose(); };
+  o.querySelector('.x').onclick = close; return { o, close, m: o.querySelector('.modal') };
+}
+function frameUrl(skinKey) { const s = S.skins.find(x => x.key === skinKey) || S.skins[0]; return `/frames/${s.folder}/${s.prefix}_level_${String(Math.min(13, (S.level_idx || 0) + 1)).padStart(2, '0')}.webp`; }
+function lookHtml(bg, pet) {
+  const st = bg ? `background-image:url(/backgrounds/${bg}.jpg);background-size:cover;background-position:center` : '';
+  return `<div class="look" style="${st}"><img class="pt" src="/portrait/${Math.min(13, S.level_idx || 0)}.png" onerror="this.style.display='none'"><img class="fr" src="${frameUrl(S.equipped)}">${pet ? `<img class="lp" src="/pets/${pet}/idle.webp">` : ''}</div>`;
+}
+
+/* ============================================================ ИГРЫ */
+function rGames() {
+  V().innerHTML = `<button class="btn ghost" style="width:100%;margin-bottom:12px" onclick="go('/')">🎴 Рамки, кейсы и адвент →</button><h2>Мини-игры</h2><div class="mut" style="margin:-4px 2px 10px">Играй — получай MOGG. Награда зависит от результата, у каждой игры есть дневной лимит.</div><div class="grid" id="gg"></div>
+  <div class="card" style="margin-top:12px"><div class="mut">Активный питомец даёт бонус к наградам: <b class="gold">+${(S.pets.bonus_pct || 0).toFixed(1)}%</b></div></div>` + groupsCard();
+  const desc = { snake: 'Собирай яблоки', tetris: 'Собирай линии', arena: '10 минут: Адам против сабов', g2048: 'Собери 2048', memory: 'Найди все пары' };
+  S.games.forEach(g => {
+    const t = el('div', 'tile', `<div style="font-size:42px;margin:6px 0">${g.emoji}</div><div class="t">${esc(g.title)}</div><div class="s">${desc[g.key] || ''}</div><div class="s gold" style="margin-top:4px">осталось ${fmt(g.left)} / ${fmt(g.cap_day)}</div>`);
+    t.onclick = () => startGame(g.key); $('#gg').append(t);
+  });
+}
+async function startGame(key) {
+  const s = await act(() => api('/api/game/start', { game: key })); if (!s) return;
+  const g = S.games.find(x => x.key === key);
+  const ov = el('div', 'ov', `<button class="x">✕</button><div style="font-weight:800;margin-bottom:8px">${g.emoji} ${esc(g.title)}</div><div class="gbox" id="gbox"></div>`);
+  $('#layer').append(ov);
+  let inst = null, finished = false;
+  const finish = async data => {
+    if (finished) return; finished = true; inst && inst.stop && inst.stop();
+    const r = await act(() => api('/api/game/finish', { sid: s.sid, data }));
+    ov.remove();
+    if (r) { setBal(r.balance); S.games = r.games; modal(`<div style="font-size:46px">${r.coins ? '🏆' : '🎮'}</div><div class="big">${r.coins ? '+' + fmt(r.coins) + ' MOGG' : 'Игра окончена'}</div><div class="mut" style="margin:8px 0">${esc(r.note || '')}</div><button class="btn" id="okg">Ок</button>`, rGames).m.querySelector('#okg').onclick = e => { e.target.closest('.ov').remove(); rGames(); }; }
+  };
+  ov.querySelector('.x').onclick = () => inst && inst.quit ? inst.quit() : finish({});
+  inst = GAMES[key]($('#gbox'), finish);
+}
+const GAMES = {};
+GAMES.snake = (box, done) => {
+  const N = 16, C = 20; const cv = el('canvas'); cv.width = cv.height = N * C; cv.style.cssText = 'width:min(92vw,52vh);border-radius:12px;background:#0d1117;border:1px solid #fff2'; box.append(cv);
+  const ctx = cv.getContext('2d'); let sn = [{ x: 8, y: 8 }, { x: 7, y: 8 }, { x: 6, y: 8 }], dir = { x: 1, y: 0 }, nd = dir, food, score = 0, speed = 150, tm, over = false;
+  const place = () => { do { food = { x: rnd(N), y: rnd(N) }; } while (sn.some(s => s.x === food.x && s.y === food.y)); }; place();
+  const draw = () => { ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, N * C, N * C); ctx.fillStyle = '#ff5c9d'; ctx.beginPath(); ctx.arc(food.x * C + C / 2, food.y * C + C / 2, C / 2 - 3, 0, 7); ctx.fill();
+    sn.forEach((s, i) => { ctx.fillStyle = i ? `hsl(${150 - i * 3},70%,${50 - Math.min(i, 15)}%)` : '#7cffb0'; ctx.fillRect(s.x * C + 1, s.y * C + 1, C - 2, C - 2); });
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.fillText('🍎 ' + score, 6, 16); };
+  const end = () => { if (over) return; over = true; clearInterval(tm); done({ score }); };
+  const step = () => { dir = nd; const h = { x: sn[0].x + dir.x, y: sn[0].y + dir.y };
+    if (h.x < 0 || h.y < 0 || h.x >= N || h.y >= N || sn.some(s => s.x === h.x && s.y === h.y)) return end();
+    sn.unshift(h); if (h.x === food.x && h.y === food.y) { score++; place(); speed = Math.max(70, 150 - score * 3); clearInterval(tm); tm = setInterval(step, speed); haptic(); } else sn.pop(); draw(); };
+  const turn = (x, y) => { if (x !== -dir.x || y !== -dir.y) nd = { x, y }; };
+  const key = e => { const m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] }[e.key]; if (m) { turn(...m); e.preventDefault(); } };
+  document.addEventListener('keydown', key); let sx, sy;
+  cv.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; });
+  cv.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > Math.abs(dy)) turn(dx > 0 ? 1 : -1, 0); else turn(0, dy > 0 ? 1 : -1); });
+  const pad = el('div', 'dpad', '<span></span><button data-d="u">▲</button><span></span><button data-d="l">◀</button><button data-d="d">▼</button><button data-d="r">▶</button>'); box.append(pad);
+  pad.querySelectorAll('button').forEach(b => b.onclick = () => { const m = { u: [0, -1], d: [0, 1], l: [-1, 0], r: [1, 0] }[b.dataset.d]; turn(...m); });
+  draw(); tm = setInterval(step, speed);
+  return { stop() { over = true; clearInterval(tm); document.removeEventListener('keydown', key); }, quit() { end(); } };
+};
+GAMES.tetris = (box, done) => {
+  const W = 10, H = 20, C = 20; const cv = el('canvas'); cv.width = W * C; cv.height = H * C; cv.style.cssText = 'height:min(60vh,520px);background:#0d1117;border-radius:10px;border:1px solid #fff2'; box.append(cv);
+  const ctx = cv.getContext('2d'); const SH = { I: [[1, 1, 1, 1]], O: [[1, 1], [1, 1]], T: [[0, 1, 0], [1, 1, 1]], S: [[0, 1, 1], [1, 1, 0]], Z: [[1, 1, 0], [0, 1, 1]], J: [[1, 0, 0], [1, 1, 1]], L: [[0, 0, 1], [1, 1, 1]] };
+  const CO = { I: '#4de1ff', O: '#ffd84d', T: '#c36bff', S: '#5cff8a', Z: '#ff5c6c', J: '#5c7cff', L: '#ffa14d' };
+  const bd = Array.from({ length: H }, () => Array(W).fill(0)); let cur, px, py, score = 0, lines = 0, over = false, tm, bag = [];
+  const nextKey = () => { if (!bag.length) bag = Object.keys(SH).sort(() => Math.random() - .5); return bag.pop(); };
+  const hit = (m, x, y) => m.some((r, j) => r.some((v, i) => v && (x + i < 0 || x + i >= W || y + j >= H || (y + j >= 0 && bd[y + j][x + i]))));
+  const spawn = () => { const k = nextKey(); cur = { m: SH[k].map(r => r.slice()), c: CO[k] }; px = Math.floor((W - cur.m[0].length) / 2); py = 0; if (hit(cur.m, px, py)) end(); };
+  const rot = m => m[0].map((_, i) => m.map(r => r[i]).reverse());
+  const lock = () => { cur.m.forEach((r, j) => r.forEach((v, i) => { if (v && py + j >= 0) bd[py + j][px + i] = cur.c; }));
+    let n = 0; for (let y = H - 1; y >= 0; y--) if (bd[y].every(v => v)) { bd.splice(y, 1); bd.unshift(Array(W).fill(0)); n++; y++; }
+    if (n) { lines += n; score += [0, 100, 300, 500, 800][n] * (1 + Math.floor(lines / 10) * .2); score = Math.round(score); haptic('medium'); } spawn(); };
+  const draw = () => { ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, W * C, H * C);
+    bd.forEach((r, j) => r.forEach((v, i) => { if (v) { ctx.fillStyle = v; ctx.fillRect(i * C + 1, j * C + 1, C - 2, C - 2); } }));
+    if (cur) { cur.m.forEach((r, j) => r.forEach((v, i) => { if (v) { ctx.fillStyle = cur.c; ctx.fillRect((px + i) * C + 1, (py + j) * C + 1, C - 2, C - 2); } })); }
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px sans-serif'; ctx.fillText(score + ' · линий ' + lines, 6, 14); };
+  const down = () => { if (!hit(cur.m, px, py + 1)) py++; else lock(); draw(); };
+  const mv = d => { if (!hit(cur.m, px + d, py)) { px += d; draw(); } };
+  const rt = () => { const r = rot(cur.m); if (!hit(r, px, py)) cur.m = r; else if (!hit(r, px - 1, py)) { cur.m = r; px--; } else if (!hit(r, px + 1, py)) { cur.m = r; px++; } draw(); };
+  const drop = () => { while (!hit(cur.m, px, py + 1)) py++; lock(); draw(); };
+  const end = () => { if (over) return; over = true; clearInterval(tm); done({ score, lines }); };
+  const loop = () => { clearInterval(tm); tm = setInterval(down, Math.max(110, 650 - lines * 18)); };
+  const key = e => { const f = { ArrowLeft: () => mv(-1), ArrowRight: () => mv(1), ArrowUp: rt, ArrowDown: down, ' ': drop }[e.key]; if (f) { f(); e.preventDefault(); } };
+  document.addEventListener('keydown', key);
+  const ctl = el('div', 'gbtns', '<button class="gbtn" data-a="l">◀</button><button class="gbtn" data-a="r">▶</button><button class="gbtn" data-a="o">⟳</button><button class="gbtn" data-a="d">▼</button><button class="gbtn" data-a="x">⤓</button>'); box.append(ctl);
+  ctl.querySelectorAll('button').forEach(b => b.onclick = () => ({ l: () => mv(-1), r: () => mv(1), o: rt, d: down, x: drop })[b.dataset.a]());
+  spawn(); draw(); loop(); let lastL = 0; const lv = setInterval(() => { if (lines !== lastL) { lastL = lines; loop(); } }, 500);
+  return { stop() { over = true; clearInterval(tm); clearInterval(lv); document.removeEventListener('keydown', key); }, quit() { clearInterval(lv); end(); } };
+};
+GAMES.arena = (box, done) => {
+  const Wd = 360, Hd = 480; const cv = el('canvas'); cv.width = Wd; cv.height = Hd; cv.style.cssText = 'width:min(94vw,58vh*0.75);max-height:72vh;background:#0e1018;border-radius:12px;border:1px solid #fff2'; box.append(cv);
+  const ctx = cv.getContext('2d'); const hero = { x: Wd / 2, y: Hd / 2, r: 14, hp: 100, max: 100, sp: 120, dmg: 8, cd: 0.5, t: 0, range: 150, lvl: 1, xp: 0, need: 10, ult: 8 };
+  let en = [], bl = [], fx = [], kills = 0, tm = 0, spawn = 0, over = false, win = false, raf, last = performance.now(), nextBoss = 120;
+  const keys = {}; const joy = { on: false, sx: 0, sy: 0, dx: 0, dy: 0 };
+  const kd = e => { keys[e.key.toLowerCase()] = true; }, ku = e => { keys[e.key.toLowerCase()] = false; };
+  document.addEventListener('keydown', kd); document.addEventListener('keyup', ku);
+  const pt = e => { const b = cv.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return { x: (t.clientX - b.left) * Wd / b.width, y: (t.clientY - b.top) * Hd / b.height }; };
+  const jd = e => { const p = pt(e); joy.on = true; joy.sx = p.x; joy.sy = p.y; joy.dx = joy.dy = 0; e.preventDefault(); };
+  const jm = e => { if (!joy.on) return; const p = pt(e); let dx = p.x - joy.sx, dy = p.y - joy.sy; const l = Math.hypot(dx, dy) || 1; const k = Math.min(1, l / 40); joy.dx = dx / l * k; joy.dy = dy / l * k; e.preventDefault(); };
+  const ju = () => { joy.on = false; joy.dx = joy.dy = 0; };
+  cv.addEventListener('touchstart', jd, { passive: false }); cv.addEventListener('touchmove', jm, { passive: false }); cv.addEventListener('touchend', ju);
+  cv.addEventListener('mousedown', jd); window.addEventListener('mousemove', jm); window.addEventListener('mouseup', ju);
+  function addEnemy(kind) {
+    const side = rnd(4); let x, y; if (side === 0) { x = rnd(Wd); y = -10; } else if (side === 1) { x = Wd + 10; y = rnd(Hd); } else if (side === 2) { x = rnd(Wd); y = Hd + 10; } else { x = -10; y = rnd(Hd); }
+    const k = { n: { r: 10, hp: 10 + tm * .07, sp: 38 + tm * .03, dps: 10, c: '#ff5470', xp: 1 }, f: { r: 8, hp: 6 + tm * .04, sp: 78 + tm * .03, dps: 7, c: '#ff9f43', xp: 1 }, t: { r: 17, hp: 45 + tm * .25, sp: 26, dps: 16, c: '#a35cff', xp: 3 }, b: { r: 30, hp: 420 + tm * 2.2, sp: 24, dps: 26, c: '#8a0f2e', xp: 25 } }[kind];
+    en.push({ x, y, kind, hp: k.hp, max: k.hp, r: k.r, sp: k.sp, dps: k.dps, c: k.c, xp: k.xp });
+  }
+  function lvlUp() { hero.lvl++; hero.xp -= hero.need; hero.need = 8 + hero.lvl * 4; const u = rnd(5);
+    if (u === 0) hero.dmg *= 1.22; else if (u === 1) hero.cd *= .9; else if (u === 2) { hero.max += 20; hero.hp = Math.min(hero.max, hero.hp + 40); } else if (u === 3) hero.sp += 8; else hero.range += 12;
+    fx.push({ t: 0, x: hero.x, y: hero.y, kind: 'lvl' }); haptic('medium'); }
+  function end(w) { if (over) return; over = true; win = w; cancelAnimationFrame(raf); done({ kills, survived: Math.floor(tm), win: w }); }
+  function frame(now) {
+    if (over) return; const dt = Math.min(0.05, (now - last) / 1000); last = now; tm += dt;
+    let mx = (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0) + joy.dx, my = (keys['s'] || keys['arrowdown'] ? 1 : 0) - (keys['w'] || keys['arrowup'] ? 1 : 0) + joy.dy;
+    const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
+    hero.x = Math.max(hero.r, Math.min(Wd - hero.r, hero.x + mx * hero.sp * dt)); hero.y = Math.max(hero.r, Math.min(Hd - hero.r, hero.y + my * hero.sp * dt));
+    hero.hp = Math.min(hero.max, hero.hp + dt * 1.2);
+    spawn += dt * (1.1 + tm * 0.011); while (spawn > 1) { spawn -= 1; const r = Math.random(); addEnemy(tm > 240 && r < .14 ? 't' : (tm > 110 && r < .4 ? 'f' : 'n')); }
+    if (tm >= nextBoss) { nextBoss += 120; addEnemy('b'); fx.push({ t: 0, x: Wd / 2, y: Hd / 2, kind: 'boss' }); }
+    hero.t -= dt; if (hero.t <= 0) { let b = null, bd = hero.range; en.forEach(e => { const d = Math.hypot(e.x - hero.x, e.y - hero.y); if (d < bd) { bd = d; b = e; } });
+      if (b) { hero.t = hero.cd; const a = Math.atan2(b.y - hero.y, b.x - hero.x); bl.push({ x: hero.x, y: hero.y, vx: Math.cos(a) * 380, vy: Math.sin(a) * 380, life: 0.7, d: hero.dmg }); } }
+    hero.ult -= dt; if (hero.ult <= 0) { hero.ult = 11; fx.push({ t: 0, x: hero.x, y: hero.y, kind: 'ult' }); en.forEach(e => { if (Math.hypot(e.x - hero.x, e.y - hero.y) < 100 + e.r) e.hp -= hero.dmg * 3.5; }); haptic('heavy'); }
+    bl.forEach(b => { b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; en.forEach(e => { if (b.life > 0 && Math.hypot(e.x - b.x, e.y - b.y) < e.r + 4) { e.hp -= b.d; b.life = 0; fx.push({ t: 0, x: b.x, y: b.y, kind: 'hit' }); } }); }); bl = bl.filter(b => b.life > 0);
+    en.forEach(e => { const a = Math.atan2(hero.y - e.y, hero.x - e.x); e.x += Math.cos(a) * e.sp * dt; e.y += Math.sin(a) * e.sp * dt; if (Math.hypot(e.x - hero.x, e.y - hero.y) < e.r + hero.r) hero.hp -= e.dps * dt; });
+    const dead = en.filter(e => e.hp <= 0); dead.forEach(e => { kills++; hero.xp += e.xp; fx.push({ t: 0, x: e.x, y: e.y, kind: 'die', c: e.c }); }); en = en.filter(e => e.hp > 0);
+    while (hero.xp >= hero.need) lvlUp();
+    if (hero.hp <= 0) return end(false); if (tm >= 600) return end(true);
+    draw(dt); raf = requestAnimationFrame(frame);
+  }
+  function draw(dt) {
+    ctx.fillStyle = '#0e1018'; ctx.fillRect(0, 0, Wd, Hd); ctx.strokeStyle = '#ffffff0a'; for (let x = 0; x < Wd; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, Hd); ctx.stroke(); } for (let y = 0; y < Hd; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(Wd, y); ctx.stroke(); }
+    ctx.strokeStyle = '#7c5cff22'; ctx.beginPath(); ctx.arc(hero.x, hero.y, hero.range, 0, 7); ctx.stroke();
+    en.forEach(e => { ctx.fillStyle = e.c; ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, 7); ctx.fill(); if (e.kind === 'b') { ctx.fillStyle = '#ffd84d'; ctx.font = 'bold 16px sans-serif'; ctx.fillText('👑', e.x - 10, e.y - e.r - 2); } if (e.hp < e.max) { ctx.fillStyle = '#0008'; ctx.fillRect(e.x - e.r, e.y + e.r + 3, e.r * 2, 3); ctx.fillStyle = '#4ade80'; ctx.fillRect(e.x - e.r, e.y + e.r + 3, e.r * 2 * e.hp / e.max, 3); } });
+    ctx.fillStyle = '#ffe36b'; bl.forEach(b => { ctx.beginPath(); ctx.arc(b.x, b.y, 3.5, 0, 7); ctx.fill(); });
+    fx.forEach(f => { f.t += dt; const k = f.t / .5; if (f.kind === 'ult') { ctx.strokeStyle = `rgba(124,92,255,${1 - k})`; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(f.x, f.y, 100 * Math.min(1, k * 2.2), 0, 7); ctx.stroke(); }
+      else if (f.kind === 'die') { ctx.fillStyle = f.c; ctx.globalAlpha = Math.max(0, 1 - k * 2); ctx.beginPath(); ctx.arc(f.x, f.y, 6 + k * 18, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+      else if (f.kind === 'hit') { ctx.fillStyle = '#fff'; ctx.globalAlpha = Math.max(0, 1 - k * 3); ctx.beginPath(); ctx.arc(f.x, f.y, 5, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+      else if (f.kind === 'lvl') { ctx.strokeStyle = `rgba(255,214,90,${1 - k})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(hero.x, hero.y, 18 + k * 40, 0, 7); ctx.stroke(); }
+      else if (f.kind === 'boss') { ctx.fillStyle = `rgba(255,50,80,${.35 * (1 - k)})`; ctx.fillRect(0, 0, Wd, Hd); } }); fx = fx.filter(f => f.t < .5); ctx.lineWidth = 1;
+    ctx.fillStyle = '#4da3ff'; ctx.beginPath(); ctx.arc(hero.x, hero.y, hero.r, 0, 7); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.fillText('А', hero.x - 4.5, hero.y + 4.5);
+    ctx.fillStyle = '#000a'; ctx.fillRect(0, 0, Wd, 30); const m = Math.floor(tm / 60), s = Math.floor(tm % 60);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.fillText(`${m}:${String(s).padStart(2, '0')} / 10:00`, 8, 19); ctx.fillText('⚔ ' + kills, 130, 19); ctx.fillText('ур. ' + hero.lvl, 190, 19);
+    ctx.fillStyle = '#0008'; ctx.fillRect(240, 10, 110, 10); ctx.fillStyle = hero.hp / hero.max > .3 ? '#4ade80' : '#ff5470'; ctx.fillRect(240, 10, 110 * Math.max(0, hero.hp) / hero.max, 10);
+    if (!joy.on && tm < 6) { ctx.fillStyle = '#ffffffaa'; ctx.font = '14px sans-serif'; ctx.fillText('Веди пальцем — Адам двигается и бьёт сабов сам', 18, Hd - 18); }
+  }
+  const note = el('div', 'mut', 'Выживи 10 минут. Боссы каждые 2 минуты. Адам бьёт автоматически и раз в 11 секунд делает удар по области.'); box.append(note);
+  raf = requestAnimationFrame(frame);
+  return { stop() { over = true; cancelAnimationFrame(raf); document.removeEventListener('keydown', kd); document.removeEventListener('keyup', ku); window.removeEventListener('mousemove', jm); window.removeEventListener('mouseup', ju); }, quit() { end(false); } };
+};
+GAMES.g2048 = (box, done) => {
+  let g = Array(16).fill(0), score = 0, over = false; const wrap = el('div', 't2048'); box.append(wrap); const info = el('div', 'mut', ''); box.append(info);
+  const add = () => { const e = g.map((v, i) => v ? -1 : i).filter(i => i >= 0); if (e.length) g[e[rnd(e.length)]] = Math.random() < .9 ? 2 : 4; };
+  const COL = { 0: '#262b42', 2: '#3b4570', 4: '#4a5a9c', 8: '#7c5cff', 16: '#a05cff', 32: '#d05cff', 64: '#ff5cc8', 128: '#ff5c8a', 256: '#ff7a4d', 512: '#ffa14d', 1024: '#ffc84d', 2048: '#4ade80' };
+  const best = () => Math.max(...g);
+  const draw = () => { wrap.innerHTML = g.map(v => `<div style="background:${COL[v] || '#4ade80'}">${v || ''}</div>`).join(''); info.textContent = `Счёт ${score} · лучшая плитка ${best()}`; };
+  const line = a => { a = a.filter(v => v); for (let i = 0; i < a.length - 1; i++) if (a[i] === a[i + 1]) { a[i] *= 2; score += a[i]; a.splice(i + 1, 1); } while (a.length < 4) a.push(0); return a; };
+  const move = d => { const old = g.join(); for (let i = 0; i < 4; i++) { const idx = [0, 1, 2, 3].map(j => d === 0 ? i * 4 + j : d === 1 ? i * 4 + 3 - j : d === 2 ? j * 4 + i : (3 - j) * 4 + i); const r = line(idx.map(k => g[k])); idx.forEach((k, j) => g[k] = r[j]); }
+    if (g.join() !== old) { add(); haptic(); } draw(); if (!can()) end(); };
+  const can = () => g.includes(0) || g.some((v, i) => (i % 4 < 3 && v === g[i + 1]) || (i < 12 && v === g[i + 4]));
+  const end = () => { if (over) return; over = true; done({ best: best(), score }); };
+  const key = e => { const m = { ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3 }[e.key]; if (m !== undefined) { move(m); e.preventDefault(); } };
+  document.addEventListener('keydown', key); let sx, sy; wrap.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; });
+  wrap.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return; if (Math.abs(dx) > Math.abs(dy)) move(dx < 0 ? 0 : 1); else move(dy < 0 ? 2 : 3); });
+  const fin = el('button', 'btn ghost sm', 'Завершить и забрать награду'); fin.onclick = end; box.append(fin);
+  add(); add(); draw(); return { stop() { over = true; document.removeEventListener('keydown', key); }, quit: end };
+};
+GAMES.memory = (box, done) => {
+  const em = ['🐱', '🐶', '🦊', '🐼', '🦄', '🐉', '🔥', '⭐'].flatMap(x => [x, x]).sort(() => Math.random() - .5); let open = [], moves = 0, found = 0, lock = false, over = false;
+  const wrap = el('div', 'mem'); box.append(wrap); const info = el('div', 'mut', 'Ходов: 0'); box.append(info);
+  em.forEach((e, i) => { const c = el('div', '', ''); c.onclick = () => { if (lock || c.classList.contains('f') || c.classList.contains('d')) return; c.classList.add('f'); c.textContent = e; open.push([c, e]);
+    if (open.length === 2) { moves++; info.textContent = 'Ходов: ' + moves; lock = true; const [a, b] = open; open = [];
+      if (a[1] === b[1]) { a[0].classList.add('d'); b[0].classList.add('d'); found++; lock = false; haptic(); if (found === 8) { over = true; setTimeout(() => done({ solved: true, moves }), 500); } }
+      else setTimeout(() => { [a, b].forEach(x => { x[0].classList.remove('f'); x[0].textContent = ''; }); lock = false; }, 650); } }; wrap.append(c); });
+  return { stop() { over = true; }, quit() { if (!over) { over = true; done({ solved: false, moves }); } } };
+};
+
+/* ============================================================ КЕЙС ДНЯ */
+function rDaily() {
+  const d = S.daily, left = d.next_in;
+  V().innerHTML = `<h2>Ежедневный кейс</h2><div class="card" style="text-align:center"><div style="font-size:64px">🎁</div>
+  <div class="big">${d.available ? 'Кейс ждёт тебя!' : 'Уже открыт сегодня'}</div>
+  <div class="mut" style="margin:6px 0 12px">Серия: <b class="gold">${d.streak}</b> дн. · +5% к монетам за каждый день серии (до 7). На 7-й день — бонусный кейс. Всего открыто: ${d.total}</div>
+  <button class="btn" id="dopen" ${d.available ? '' : 'disabled'}>${d.available ? 'Открыть бесплатно' : 'Следующий через ' + dur(left)}</button></div>
+  <div class="card"><b>Что можно выиграть</b><div class="mut" style="margin-top:6px">MOGG · кейсы · яйцо питомца · рамки</div></div>`;
+  $('#dopen').onclick = () => act(async () => {
+    const r = await api('/api/daily/open', {}); haptic('medium');
+    const o = el('div', 'ov', '<div class="reelw"><div class="reel" id="rl"></div></div><div id="dres" style="margin-top:16px;text-align:center"></div>'); $('#layer').append(o);
+    const rl = o.querySelector('#rl'); r.reel.forEach(it => rl.append(el('div', 'ri', `<span>${it.icon}</span>${esc(it.label)}`)));
+    const w = 108, off = r.win_index * w + w / 2 - Math.min(260, innerWidth * .46) + (rnd(40) - 20);
+    rl.style.transform = 'translateX(0)'; await sleep(60); rl.style.transition = 'transform 5s cubic-bezier(.1,.7,.1,1)'; rl.style.transform = `translateX(-${off}px)`;
+    await sleep(5200); haptic('heavy');
+    o.querySelector('#dres').innerHTML = `<div style="font-size:54px">${r.reward.icon}</div><div class="big">${esc(r.reward.label)}</div><div class="mut" style="margin:6px 0">${esc(r.text)}${r.bonus ? '<br><b class="gold">' + esc(r.bonus) + '</b>' : ''}</div><button class="btn" id="dok">Забрать</button>`;
+    o.querySelector('#dok').onclick = async () => { o.remove(); await load(); };
+  });
+}
+
+/* ============================================================ МАГАЗИН */
+let BGCAT = 'all';
+function rShop() {
+  const sh = S.shop, ef = sh.effects, f = sh.farm, lo = sh.lottery;
+  let h = `<h2>Защита и бусты</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr))">`;
+  sh.items.forEach(it => { const e = ef[it.key]; h += `<div class="card" style="margin:0"><div class="row sp"><b>${it.icon} ${esc(it.title)}</b><span class="gold">${fmt(it.price)}</span></div>
+    <div class="mut" style="margin:6px 0 10px">${esc(it.desc)}</div>${e ? `<div class="mut" style="color:var(--ok);margin-bottom:6px">Активно: ${dur(e.left)}${e.bets !== undefined ? ` · ставок ${e.bets}, до ${fmt(e.cap)}` : ''}</div>` : ''}
+    <button class="btn sm" data-buy="${it.key}">${e ? 'Продлить' : 'Купить'}</button></div>`; });
+  h += `</div><h2>🌾 Ферма</h2><div class="card"><div class="row sp"><b>Уровень ${f.level} / ${f.max}</b><span class="mut">−${f.cooldown_pct}% кулдауна · +${f.yield_pct}% урожая</span></div>
+    <div class="bar" style="margin:10px 0"><div style="width:${f.level / f.max * 100}%"></div></div>
+    ${f.next_price ? `<div class="mut">Следующий уровень: −${f.next_cooldown_pct}% кулдауна, +${f.next_yield_pct}% урожая</div><button class="btn gold" id="fup" style="margin-top:10px">Улучшить за ${fmt(f.next_price)}</button>` : '<div class="gold">Максимальный уровень 🎉</div>'}</div>`;
+  const drawIn = lo.draw_ts - lo.now;
+  h += `<h2>🎟 Лотерея</h2><div class="card" style="text-align:center"><div class="mut">Банк розыгрыша</div><div class="big gold">${fmt(lo.pot)} MOGG</div>
+    <div class="mut" style="margin:6px 0">Розыгрыш через <b>${dur(drawIn)}</b> · всего билетов ${fmt(lo.tickets_total)} · у тебя <b>${lo.my}</b></div>
+    <div class="row" style="justify-content:center;margin-top:10px">${[1, 5, 10, 50].map(n => `<button class="btn sm ghost" data-lot="${n}">+${n} (${fmt(n * lo.price)})</button>`).join('')}</div>
+    <div class="mut" style="margin-top:8px">Билет ${lo.price} MOGG, максимум ${lo.max}. Победитель забирает весь банк.</div>
+    ${lo.last ? `<div class="mut" style="margin-top:8px">Прошлый розыгрыш: ${esc(lo.last.winner_name)}${lo.last.me ? ' (это ты! 🎉)' : ''} выиграл <b class="gold">${fmt(lo.last.pot)}</b></div>` : ''}</div>`;
+  h += `<h2>🖼 Фоны для «Мой лукс»</h2><div class="card" style="text-align:center"><div id="lookbox"></div><div class="mut" style="margin-top:8px">Так выглядит твоя карточка в боте (команда «Мой лукс»)</div></div>`;
+  const cats = [['all', 'Все']].concat(S.categories.map(c => [c.key, c.title]));
+  h += `<div class="chips">${cats.map(c => `<div class="chip ${BGCAT === c[0] ? 'on' : ''}" data-bc="${c[0]}">${c[1]}</div>`).join('')}</div><div class="grid" id="bgg"></div>`;
+  V().innerHTML = h;
+  V().querySelectorAll('[data-buy]').forEach(b => b.onclick = () => act(async () => { const r = await api('/api/shop/buy', { item: b.dataset.buy }); haptic('medium'); toast('Куплено!', 'ok'); S.shop.effects = r.effects; setBal(r.balance); rShop(); }));
+  const fu = $('#fup'); if (fu) fu.onclick = () => act(async () => { const r = await api('/api/farm/upgrade', {}); haptic('heavy'); toast('Ферма улучшена до уровня ' + r.level, 'ok'); S.shop.farm = r.farm; setBal(r.balance); rShop(); });
+  V().querySelectorAll('[data-lot]').forEach(b => b.onclick = () => act(async () => { const r = await api('/api/lottery/buy', { qty: +b.dataset.lot }); S.shop.lottery = r.lottery; setBal(r.balance); toast('Билеты куплены!', 'ok'); rShop(); }));
+  V().querySelectorAll('[data-bc]').forEach(c => c.onclick = () => { BGCAT = c.dataset.bc; rShop(); });
+  const pet = S.pets.active; $('#lookbox').innerHTML = lookHtml(S.bg_equipped, pet);
+  S.bgs.filter(b => BGCAT === 'all' || b.cat === BGCAT).forEach(b => {
+    const t = el('div', 'tile' + '', `<img src="/backgrounds/${b.key}.jpg" style="aspect-ratio:4/4.75;border-radius:10px" loading="lazy"><span class="badge" style="color:${rc(b.rarity)}">${rn(b.rarity)}</span><div class="t">${esc(b.title)}</div>
+      <div class="s">${b.owned ? (S.bg_equipped === b.key ? '✅ Надет' : 'Куплен') : '<span class="gold">' + fmt(b.price) + ' MOGG</span>'}</div>`);
+    t.onclick = () => act(async () => {
+      if (b.owned) { const r = await api('/api/bg/equip', { bg: S.bg_equipped === b.key ? null : b.key }); S.bg_equipped = r.bg_equipped; toast(r.bg_equipped ? 'Фон надет' : 'Фон снят', 'ok'); }
+      else { if (!confirm(`Купить фон «${b.title}» за ${b.price} MOGG?`)) return; const r = await api('/api/bg/buy', { bg: b.key }); b.owned = true; S.bg_equipped = b.key; setBal(r.balance); haptic('heavy'); toast('Фон куплен и надет!', 'ok'); }
+      rShop();
+    });
+    $('#bgg').append(t);
+  });
+}
+
+/* ============================================================ ПИТОМЦЫ */
+function rPets() {
+  const P = S.pets, inv = P.eggs; const byKey = Object.fromEntries(P.catalog.map(p => [p.key, p]));
+  const eggName = k => P.random_eggs.find(e => e.key === k)?.title || ('Яйцо: ' + (byKey[k] ? byKey[k].title.toLowerCase() : k));
+  let h = `<h2>Мои питомцы</h2>`;
+  const act_ = P.active && byKey[P.active];
+  h += act_ ? `<div class="card row"><img class="petimg" style="width:110px" src="/pets/${act_.key}/idle.webp"><div class="grow"><div class="big">${esc(act_.owned.nick)}</div><div class="mut">${esc(act_.title)} · <span style="color:${rc(act_.rarity)}">${rn(act_.rarity)}</span> · ур. ${act_.owned.level}</div><div class="gold" style="margin-top:6px">+${P.bonus_pct.toFixed(1)}% к наградам</div></div></div>` :
+    `<div class="card mut">У тебя пока нет питомца. Купи яйцо ниже и вылупи первого!</div>`;
+  const ie = Object.entries(inv);
+  h += `<h2>🥚 Мои яйца</h2>` + (ie.length ? `<div class="grid">${ie.map(([k, q]) => `<div class="tile" data-hatch="${k}"><img src="${byKey[k] ? '/pets/' + k + '/egg_icon.png' : 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y="78" font-size="80">🥚</text></svg>')}"><div class="t">${esc(eggName(k))}</div><div class="s">×${q} · нажми, чтобы открыть</div></div>`).join('')}</div>` : '<div class="card mut">Яиц нет.</div>');
+  h += `<h2>Случайные яйца</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">${P.random_eggs.map(e => `<div class="card" style="margin:0"><div class="row sp"><b>🥚 ${esc(e.title)}</b><span class="gold">${fmt(e.price)}</span></div><div class="mut" style="margin:6px 0 10px">${e.odds.map(o => `${rn(o[0])} ${o[1]}%`).join(' · ')}</div><button class="btn sm" data-egg="${e.key}">Купить</button></div>`).join('')}</div>`;
+  h += `<h2>Коллекция (${P.catalog.filter(p => p.owned).length}/${P.catalog.length})</h2><div class="grid" id="pg"></div>`;
+  V().innerHTML = h;
+  V().querySelectorAll('[data-hatch]').forEach(t => t.onclick = () => hatch(t.dataset.hatch));
+  V().querySelectorAll('[data-egg]').forEach(b => b.onclick = () => act(async () => { const r = await api('/api/egg/buy', { egg: b.dataset.egg, qty: 1 }); P.eggs = r.eggs; setBal(r.balance); toast('Яйцо куплено!', 'ok'); haptic(); rPets(); }));
+  P.catalog.forEach(p => {
+    const t = el('div', 'tile' + (p.owned ? '' : ' lock'), `<img class="${p.owned ? 'glow' : ''}" style="--c:${rc(p.rarity)}55" src="/pets/${p.key}/${p.owned ? 'idle.webp' : 'icon.png'}" loading="lazy"><span class="badge" style="color:${rc(p.rarity)}">${rn(p.rarity)}</span>
+      <div class="t">${p.owned ? esc(p.owned.nick) : '???'}</div><div class="s">${esc(p.title)}${p.owned ? ' · ур. ' + p.owned.level : ''}</div>`);
+    t.onclick = () => p.owned ? petModal(p) : eggModal(p); $('#pg').append(t);
+  });
+}
+function eggModal(p) {
+  const m = modal(`<img class="petimg glow" style="--c:${rc(p.rarity)}88" src="/pets/${p.key}/egg.webp"><div class="big">Яйцо: ${esc(p.title.toLowerCase())}</div><div class="mut" style="margin:6px 0 12px"><span style="color:${rc(p.rarity)}">${rn(p.rarity)}</span> · бонус +${p.bonus}% к наградам</div><button class="btn gold" id="eb">Купить за ${fmt(p.egg_price)}</button>`);
+  m.m.querySelector('#eb').onclick = () => act(async () => { const r = await api('/api/egg/buy', { egg: p.key, qty: 1 }); S.pets.eggs = r.eggs; setBal(r.balance); m.close(); toast('Яйцо куплено! Открой его в разделе «Мои яйца»', 'ok'); rPets(); });
+}
+function petModal(p) {
+  const o = p.owned, need = 100 * o.level, max = o.level >= S.pets.max_level, act_ = S.pets.active === p.key;
+  const m = modal(`<img class="petimg glow" style="--c:${rc(p.rarity)}88" src="/pets/${p.key}/idle.webp"><div class="big">${esc(o.nick)}</div><div class="mut">${esc(p.title)} · <span style="color:${rc(p.rarity)}">${rn(p.rarity)}</span> · ур. ${o.level}${max ? ' (макс.)' : ''}</div>
+    <div class="bar" style="margin:12px 0 4px"><div style="width:${max ? 100 : Math.min(100, o.xp / need * 100)}%"></div></div><div class="mut">${max ? 'Максимальный уровень' : `Опыт ${o.xp} / ${need}`} · бонус +${(p.bonus + .5 * (o.level - 1)).toFixed(1)}%</div>
+    <div class="row" style="justify-content:center;margin-top:14px;flex-wrap:wrap"><button class="btn sm ${act_ ? 'ghost' : ''}" id="pa" ${act_ ? 'disabled' : ''}>${act_ ? '✅ Активный' : 'Сделать активным'}</button><button class="btn sm gold" id="pf" ${max ? 'disabled' : ''}>Покормить (${S.pets.feed_cost})</button><button class="btn sm ghost" id="pr">Имя</button></div>`);
+  m.m.querySelector('#pa').onclick = () => act(async () => { await api('/api/pet/active', { pet: p.key }); S.pets.active = p.key; m.close(); toast('Питомец активен', 'ok'); rPets(); });
+  m.m.querySelector('#pf').onclick = () => act(async () => { const r = await api('/api/pet/feed', { pet: p.key }); setBal(r.balance); o.level = r.level; o.xp = r.xp; haptic(r.up ? 'heavy' : 'light'); toast(r.up ? 'Новый уровень: ' + r.level + '! 🎉' : '+30 опыта', 'ok'); m.close(); await load(); petModal(S.pets.catalog.find(x => x.key === p.key)); });
+  m.m.querySelector('#pr').onclick = () => { const n = prompt('Новое имя питомца (до 16 символов):', o.nick); if (n) act(async () => { const r = await api('/api/pet/rename', { pet: p.key, nick: n }); o.nick = r.nick; m.close(); rPets(); }); };
+}
+function hatch(egg) {
+  act(async () => {
+    const r = await api('/api/pet/hatch', { egg }); haptic('heavy'); const col = rc(r.rarity);
+    const ov = el('div', 'ov', `<div class="hatchbg" style="--c:${col}"></div><img id="hi" style="position:relative;width:min(92vw,420px);aspect-ratio:1" src="/pets/${r.pet}/hatch.webp?r=${Date.now()}"><div id="hres" style="position:relative;text-align:center;min-height:130px"></div>`);
+    $('#layer').append(ov);
+    await sleep(3350);
+    ov.querySelector('#hres').innerHTML = `<div class="big" style="color:${col}">${esc(r.name)} — ${esc(r.title)}</div><div class="mut" style="margin:4px 0 10px">${rn(r.rarity)}${r.new ? ' · новый питомец!' : ' · уже был: +' + fmt(r.refund) + ' MOGG'}</div><button class="btn" id="hok">Отлично!</button>`;
+    ov.querySelector('#hok').onclick = async () => { ov.remove(); await load(); };
+  });
+}
+
+/* ============================================================ ЛУКС ПО ГРУППАМ */
+function groupsCard() {
+  const gl = S.groups || [];
+  let h = `<h2>🏆 Мой лукс по группам</h2>`;
+  if (!gl.length) return h + `<div class="card mut">Напиши «Луксмаксить» в группе с ботом, и она появится здесь. В каждой группе ты качаешься заново, с уровня «саб 1».</div>`;
+  h += `<div class="mut" style="margin:-4px 2px 10px">В каждой группе свой лукс: везде начинаешь с нуля и растёшь отдельно.</div>`;
+  return h + gl.map(g => { const per = g.per_level || 500, pct = g.next_need === null ? 100 : (g.points % per) / per * 100;
+    return `<div class="card gcard"><div class="row sp"><b>${esc(g.title)}</b><span style="color:var(--acc);font-weight:800">${esc(g.level_name)}</span></div>
+      <div class="bar"><div style="width:${pct}%"></div></div><div class="mut">${fmt(g.points)} ауры${g.next_need ? ` · до следующего уровня ${fmt(g.next_need)}` : ' · максимальный уровень'}</div></div>`; }).join('');
+}
+
+/* ============================================================ РЕФЕРАЛЫ */
+const plural = n => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'группа' : (a >= 2 && a <= 4 && (b < 10 || b >= 20)) ? 'группы' : 'групп'; };
+function rRef() {
+  const R = S.referrals, n = R.count, nxt = R.tiers.find(t => t.status === 'locked');
+  const prev = [...R.tiers].reverse().find(t => t.n <= n), from = prev ? prev.n : 0, to = nxt ? nxt.n : R.max;
+  const pct = nxt ? Math.min(100, (n - from) / (to - from) * 100) : 100;
+  let h = `<div class="card ref-hero"><div class="mut">Засчитано групп</div><div class="refnum">${n}<span> / ${R.max}</span></div>
+    <div class="bar" style="margin:10px 0 6px"><div style="width:${pct}%"></div></div>
+    <div class="mut">${nxt ? `До награды «${esc(nxt.title)}»: ещё <b>${nxt.n - n}</b> ${plural(nxt.n - n)}` : '🏆 Все награды получены!'}${R.pending ? ` · на проверке: ${R.pending}` : ''}</div>
+    <div class="row" style="margin-top:14px"><button class="btn grow" id="radd">➕ Добавить бота в группу</button><button class="btn ghost" id="rcopy" title="Скопировать ссылку">🔗</button></div>
+    <div class="mut" style="margin-top:10px;line-height:1.5">Группа засчитывается, когда в ней от ${R.min_members} человек и бот уже увидел ${R.min_active} разных людей (пусть напишут пару сообщений). За ${R.max} групп главный приз: <b class="gold">100 000 MOGG</b>.</div></div>`;
+  h += `<h2>🎁 Награды</h2><div id="rtiers"></div><h2>🏠 Мои группы</h2><div id="rgroups"></div>`;
+  V().innerHTML = h;
+  $('#radd').onclick = () => { if (!R.link) return toast('Ссылка пока недоступна, открой бота в Telegram', 'err'); haptic(); try { tg && tg.openTelegramLink ? tg.openTelegramLink(R.link) : window.open(R.link, '_blank'); } catch (e) { window.open(R.link, '_blank'); } };
+  $('#rcopy').onclick = async () => { if (!R.link) return; try { await navigator.clipboard.writeText(R.link); toast('Ссылка скопирована', 'ok'); } catch (e) { toast(R.link); } };
+  R.tiers.forEach(t => {
+    const st = t.status;
+    const c = el('div', `card tier ${st}${t.big ? ' big' : ''}`, `<div class="row sp"><div><span class="num">${t.n}</span><b>${t.big ? '👑 ' : ''}${esc(t.title)}</b></div>
+      ${st === 'claimed' ? '<span style="color:var(--ok);font-weight:700">✅ Получено</span>' : st === 'ready' ? '<span class="gold" style="font-weight:800">Готово!</span>' : `<span class="mut">${n} / ${t.n}</span>`}</div>
+      <div class="rtext">${esc(t.text)}</div>${st === 'ready' ? `<button class="btn gold sm" data-claim="${t.n}">Забрать награду</button>` : ''}`);
+    $('#rtiers').append(c);
+  });
+  V().querySelectorAll('[data-claim]').forEach(b => b.onclick = () => claimTier(R.tiers.find(t => t.n === +b.dataset.claim)));
+  $('#rgroups').innerHTML = R.groups.length ? R.groups.slice().reverse().map(g => `<div class="card gcard"><div class="row sp"><b>${esc(g.title)}</b>${g.counted ? '<span style="color:var(--ok)">✅ засчитана</span>' : '<span class="mut">⏳ ждём</span>'}</div>
+    <div class="mut" style="margin-top:4px">${g.small ? `В группе ${g.members} чел., нужно от ${R.min_members}` : `${g.members} чел. в группе`} · бот увидел ${g.active} из ${R.min_active} · ${new Date(g.ts * 1000).toLocaleDateString('ru')}</div></div>`).join('')
+    : `<div class="card mut">Пока ни одной. Добавь бота в группу кнопкой выше, и она появится здесь.</div>`;
+}
+function pickOne(spec, idx, total) {
+  return new Promise(resolve => {
+    let list = [];
+    if (spec.kind === 'skin') list = S.skins.filter(x => spec.rar.includes(x.rarity)).map(x => ({ key: x.key, title: x.title, rarity: x.rarity, owned: x.owned, img: `/frames/${x.folder}/${x.prefix}_level_07.webp` }));
+    else if (spec.kind === 'bg') list = S.bgs.filter(x => spec.rar.includes(x.rarity)).map(x => ({ key: x.key, title: x.title, rarity: x.rarity, owned: x.owned, img: `/backgrounds/${x.key}.jpg` }));
+    else list = S.pets.catalog.filter(x => spec.rar.includes(x.rarity)).map(x => ({ key: x.key, title: x.name + ' · ' + x.title, rarity: x.rarity, owned: !!x.owned, img: `/pets/${x.key}/icon.png` }));
+    const order = Object.keys(S.rarities); list.sort((a, b) => order.indexOf(b.rarity) - order.indexOf(a.rarity) || a.title.localeCompare(b.title));
+    const m = modal(`<div class="big" style="font-size:18px">${esc(spec.label[0].toUpperCase() + spec.label.slice(1))}</div><div class="mut">${total > 1 ? `Выбор ${idx + 1} из ${total}. ` : ''}Нажми на то, что хочешь забрать</div><div class="pickgrid" id="pg2"></div><button class="btn" id="pok" disabled style="width:100%">Выбрать</button>`);
+    m.m.style.maxWidth = '560px'; let cur = null, done = false;
+    list.forEach(it => { const t = el('div', 'tile', `<img src="${it.img}" loading="lazy" style="${spec.kind === 'bg' ? 'aspect-ratio:4/4.75;border-radius:8px' : ''}"><div class="t" style="color:${rc(it.rarity)}">${esc(it.title)}</div><div class="s">${rn(it.rarity)}${it.owned ? ' · уже есть' : ''}</div>`);
+      t.onclick = () => { cur = it.key; m.m.querySelectorAll('.tile').forEach(x => x.classList.remove('sel')); t.classList.add('sel'); $('#pok', m.m).disabled = false; haptic(); }; $('#pg2', m.m).append(t); });
+    $('#pok', m.m).onclick = () => { done = true; m.close(); resolve(cur); };
+    m.o.querySelector('.x').addEventListener('click', () => { if (!done) resolve(null); });
+  });
+}
+async function claimTier(t) {
+  const picks = [];
+  for (let i = 0; i < t.picks.length; i++) { const k = await pickOne(t.picks[i], i, t.picks.length); if (!k) return; picks.push(k); }
+  const r = await act(() => api('/api/ref/claim', { tier: t.n, picks })); if (!r) return;
+  haptic('heavy'); setBal(r.balance); S.referrals = r.ref;
+  const m = modal(`<div style="font-size:54px">${t.big ? '👑' : '🎉'}</div><div class="big">Награда получена!</div><div class="mut" style="margin:10px 0">${esc(r.text)}</div><button class="btn" id="rok" style="width:100%">Супер</button>`);
+  $('#rok', m.m).onclick = async () => { m.close(); await load(); };
+}
+
+/* ============================================================ ПРОМО + ЗАДАНИЯ */
+function rPromo() {
+  let h = `<h2>🎟 Промокод</h2><div class="card"><div class="row"><input id="pc" placeholder="Введи промокод" autocapitalize="characters" autocomplete="off"><button class="btn" id="pb">Активировать</button></div><div class="mut" style="margin-top:8px">Промокоды выдаёт администрация и выдаются за задания.</div></div><h2>📋 Задания</h2>`;
+  S.tasks.forEach(t => { const pct = Math.min(100, t.progress / t.target * 100);
+    h += `<div class="card"><div class="row sp"><b>${esc(t.title)}</b><span class="mut">${t.progress} / ${t.target}</span></div><div class="mut" style="margin:4px 0">${esc(t.desc)} · награда: <span class="gold">${esc(t.reward)}</span></div><div class="bar"><div style="width:${pct}%"></div></div>
+      <div style="margin-top:10px">${t.claimed ? `Твой промокод: <code class="k">${esc(t.code)}</code> <button class="btn sm ghost" data-use="${esc(t.code)}">Активировать</button>` : (t.done ? `<button class="btn sm gold" data-claim="${t.key}">Получить промокод</button>` : '<span class="mut">Ещё не выполнено</span>')}</div></div>`; });
+  V().innerHTML = h;
+  const redeem = code => act(async () => { const r = await api('/api/promo/redeem', { code }); haptic('heavy'); setBal(r.balance); modal(`<div style="font-size:48px">🎉</div><div class="big">Промокод активирован</div><div class="mut" style="margin:8px 0">${esc(r.text)}</div><button class="btn" id="po">Ок</button>`).m.querySelector('#po').onclick = async e => { e.target.closest('.ov').remove(); await load(); }; });
+  $('#pb').onclick = () => redeem($('#pc').value);
+  V().querySelectorAll('[data-use]').forEach(b => b.onclick = () => redeem(b.dataset.use));
+  V().querySelectorAll('[data-claim]').forEach(b => b.onclick = () => act(async () => { const r = await api('/api/task/claim', { task: b.dataset.claim }); toast('Промокод получен: ' + r.code, 'ok'); await load(); }));
+}
+
+/* ============================================================ УПРАВЛЕНИЕ (только админ) */
+let AD = null, ADTAB = 'promo';
+async function rAdmin() {
+  V().innerHTML = '<div class="card mut">Загрузка…</div>';
+  try { AD = await api('/api/admin/state'); } catch (e) { V().innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+  const sub = [['promo', 'Промокоды'], ['grant', 'Выдача'], ['log', 'Журнал']];
+  V().innerHTML = `<h2>🛠 Управление</h2><div class="mut" style="margin:-4px 2px 8px">Игроков в базе: ${fmt(AD.users)} · промокодов: ${fmt(AD.promos_total)}</div><div class="chips">${sub.map(s => `<div class="chip ${ADTAB === s[0] ? 'on' : ''}" data-s="${s[0]}">${s[1]}</div>`).join('')}</div><div id="adv"></div>`;
+  V().querySelectorAll('[data-s]').forEach(c => c.onclick = () => { ADTAB = c.dataset.s; rAdmin(); });
+  ({ promo: adPromo, grant: adGrant, log: adLog })[ADTAB]();
+}
+const opts = (arr, v, l) => arr.map(x => `<option value="${esc(x[v])}">${esc(x[l])}</option>`).join('');
+function adPromo() {
+  const C = AD.catalog;
+  $('#adv').innerHTML = `<div class="card"><b>Создать промокод</b>
+    <label>Код (пусто — сгенерируется автоматически)</label><input id="a_code" placeholder="например NEWYEAR2027" autocapitalize="characters">
+    <label>Монеты MOGG</label><input id="a_coins" type="number" min="0" placeholder="0">
+    <label>Кейс</label><div class="row"><select id="a_case"><option value="">— нет —</option>${opts(C.cases, 'key', 'title')}</select><input id="a_cq" type="number" min="1" value="1" style="width:80px"></div>
+    <label>Яйцо</label><div class="row"><select id="a_egg"><option value="">— нет —</option>${opts(C.eggs, 'key', 'title')}</select><input id="a_eq" type="number" min="1" value="1" style="width:80px"></div>
+    <label>Рамки (можно несколько)</label><select id="a_skins" multiple>${opts(C.skins, 'key', 'title')}</select>
+    <label>Фоны (можно несколько)</label><select id="a_bgs" multiple>${opts(C.bgs, 'key', 'title')}</select>
+    <div class="row"><div class="grow"><label>Сколько раз можно активировать (0 = без лимита)</label><input id="a_max" type="number" min="0" value="0"></div><div class="grow"><label>Срок действия, часов (0 = бессрочно)</label><input id="a_ttl" type="number" min="0" value="0"></div></div>
+    <label>Заметка (видна только тебе)</label><input id="a_note" placeholder="для чего код">
+    <button class="btn" id="a_create" style="margin-top:14px;width:100%">Создать</button></div>
+    <h2>Все промокоды</h2><div id="plist"></div>`;
+  $('#a_create').onclick = () => act(async () => {
+    const rw = {}; const n = +$('#a_coins').value; if (n) rw.coins = n; if ($('#a_case').value) rw.cases = { [$('#a_case').value]: +$('#a_cq').value || 1 }; if ($('#a_egg').value) rw.eggs = { [$('#a_egg').value]: +$('#a_eq').value || 1 };
+    const sk = [...$('#a_skins').selectedOptions].map(o => o.value); if (sk.length) rw.skins = sk; const bg = [...$('#a_bgs').selectedOptions].map(o => o.value); if (bg.length) rw.bgs = bg;
+    const r = await api('/api/admin/promo/create', { code: $('#a_code').value, rewards: rw, max_uses: +$('#a_max').value, ttl_hours: +$('#a_ttl').value, note: $('#a_note').value });
+    haptic('heavy'); modal(`<div class="big">Готово ✅</div><div style="margin:10px 0"><code class="k">${esc(r.code)}</code></div><div class="mut">${esc(r.text)}<br>${r.max_uses ? 'Лимит: ' + r.max_uses : 'Без лимита'} · ${r.expires_ts ? 'до ' + new Date(r.expires_ts * 1000).toLocaleString('ru') : 'бессрочно'}</div><button class="btn sm ghost" id="cp" style="margin-top:12px">Скопировать</button>`).m.querySelector('#cp').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(r.code); toast('Скопировано', 'ok'); };
+    rAdmin();
+  });
+  const pl = $('#plist'); drawPromos(pl, AD.promos);
+}
+function drawPromos(pl, list) {
+  pl.innerHTML = list.length ? list.map(p => { const exp = p.expires_ts ? (p.expires_ts * 1000 < Date.now() ? '<span style="color:var(--bad)">истёк</span>' : 'до ' + new Date(p.expires_ts * 1000).toLocaleString('ru')) : 'бессрочно';
+    return `<div class="card"><div class="row sp"><code class="k">${esc(p.code)}</code><span class="mut">${p.uses}${p.max_uses ? ' / ' + p.max_uses : ''} акт.</span></div><div class="mut" style="margin:6px 0">${esc(p.text)} · ${exp}${p.owner_id ? ' · персональный (id' + p.owner_id + ')' : ''}${p.note ? ' · ' + esc(p.note) : ''}</div>
+      <div class="row"><button class="btn sm ghost" data-t="${esc(p.code)}" data-a="${p.active ? 0 : 1}">${p.active ? 'Отключить' : 'Включить'}</button><button class="btn sm bad" data-d="${esc(p.code)}">Удалить</button></div></div>`; }).join('') : '<div class="card mut">Промокодов пока нет.</div>';
+  pl.querySelectorAll('[data-t]').forEach(b => b.onclick = () => act(async () => { const r = await api('/api/admin/promo/toggle', { code: b.dataset.t, active: +b.dataset.a }); AD.promos = r.promos; drawPromos(pl, r.promos); }));
+  pl.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { if (confirm('Удалить промокод ' + b.dataset.d + '?')) act(async () => { const r = await api('/api/admin/promo/delete', { code: b.dataset.d }); AD.promos = r.promos; drawPromos(pl, r.promos); }); });
+}
+const GK = [['coins', 'MOGG (минус — списать)'], ['skin', 'Выдать рамку'], ['skin_take', 'Забрать рамку'], ['case', 'Выдать кейс'], ['bg', 'Выдать фон'], ['bg_take', 'Забрать фон'], ['pet', 'Выдать питомца'], ['pet_take', 'Забрать питомца'], ['egg', 'Выдать яйцо'], ['effect', 'Выдать щит/буст/страховку'], ['farm', 'Уровень фермы'], ['aura', 'Аура']];
+function adGrant() {
+  $('#adv').innerHTML = `<div class="card"><b>Выдать игроку</b><label>Игрок (@username или числовой ID)</label><div class="row"><input id="g_t" placeholder="@username"><button class="btn sm ghost" id="g_look">Найти</button></div><div id="g_info" class="mut" style="margin-top:6px"></div>
+    <label>Действие</label><select id="g_k">${GK.map(k => `<option value="${k[0]}">${k[1]}</option>`).join('')}</select><div id="g_f"></div><button class="btn" id="g_go" style="width:100%;margin-top:14px">Выполнить</button></div>`;
+  const C = AD.catalog;
+  const F = { coins: `<label>Сколько MOGG</label><input id="f_amount" type="number" placeholder="например 1000 или -500">`, skin: `<label>Рамка</label><select id="f_skin">${opts(C.skins, 'key', 'title')}</select>`, skin_take: `<label>Рамка</label><select id="f_skin">${opts(C.skins, 'key', 'title')}</select>`,
+    case: `<label>Кейс</label><select id="f_case">${opts(C.cases, 'key', 'title')}</select><label>Количество</label><input id="f_qty" type="number" value="1">`, bg: `<label>Фон</label><select id="f_bg">${opts(C.bgs, 'key', 'title')}</select>`, bg_take: `<label>Фон</label><select id="f_bg">${opts(C.bgs, 'key', 'title')}</select>`,
+    pet: `<label>Питомец</label><select id="f_pet">${C.pets.map(p => `<option value="${p.key}">${esc(p.name)} (${esc(p.title)})</option>`).join('')}</select>`, pet_take: `<label>Питомец</label><select id="f_pet">${C.pets.map(p => `<option value="${p.key}">${esc(p.name)} (${esc(p.title)})</option>`).join('')}</select>`,
+    egg: `<label>Яйцо</label><select id="f_egg">${opts(C.eggs, 'key', 'title')}</select><label>Количество</label><input id="f_qty" type="number" value="1">`, effect: `<label>Эффект</label><select id="f_item">${opts(C.shop, 'key', 'title')}</select>`,
+    farm: `<label>Уровень (1–5)</label><input id="f_level" type="number" min="1" max="5" value="1">`, aura: `<label>Сколько ауры (минус — убрать)</label><input id="f_amount" type="number" placeholder="например 100"><label>chat_id группы (пусто — во всех группах игрока)</label><input id="f_chat" placeholder="необязательно">` };
+  const draw = () => { $('#g_f').innerHTML = F[$('#g_k').value]; }; $('#g_k').onchange = draw; draw();
+  $('#g_look').onclick = () => act(async () => { const r = await api('/api/admin/lookup', { target: $('#g_t').value }); $('#g_info').innerHTML = `✅ ${esc(r.name)} · id ${r.uid} · ${fmt(r.balance)} MOGG · рамок ${r.skins.length} · фонов ${r.bgs.length} · питомцев ${r.pets.length} · ферма ${r.farm}`; });
+  $('#g_go').onclick = () => act(async () => {
+    const kind = $('#g_k').value, p = {}; ['amount', 'skin', 'case', 'qty', 'bg', 'pet', 'egg', 'item', 'level', 'chat'].forEach(k => { const e = $('#f_' + k); if (e) p[k === 'chat' ? 'chat_id' : k] = e.value; });
+    if (p.amount !== undefined) p.amount = +p.amount; if (p.qty !== undefined) p.qty = +p.qty; if (p.level !== undefined) p.level = +p.level;
+    const r = await api('/api/admin/grant', { target: $('#g_t').value, kind, payload: p }); haptic('heavy'); toast(`${r.target}: ${r.text}`, 'ok');
+  });
+}
+function adLog() {
+  $('#adv').innerHTML = `<div class="card"><table><tr><th>Когда</th><th>Действие</th><th>Детали</th></tr>${AD.log.map(l => `<tr><td>${new Date(l.ts * 1000).toLocaleString('ru', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td><td>${esc(l.action)}</td><td>${esc(l.details || '')}</td></tr>`).join('') || '<tr><td colspan=3 class="mut">Пока пусто</td></tr>'}</table></div>`;
+}
+load().catch(e => { $('#view').innerHTML = `<div class="card">${esc(e.message)}<br><span class="mut">Открой приложение из Telegram.</span></div>`; });
+</script>
+</body>
+</html>
