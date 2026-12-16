@@ -437,6 +437,7 @@ def lux_try(chat_id: int, user_id: int):
     или ("ok", получено, очков_до, очков_после).
     """
     now = int(time.time())
+    boost = aura_boost_mult(user_id)   # буст ауры и питомец (до блокировки, иначе зависнет)
     with _db_lock:
         row = _exec(
             "SELECT points, last_ts FROM luxmax WHERE chat_id = ? AND user_id = ?",
@@ -447,7 +448,7 @@ def lux_try(chat_id: int, user_id: int):
         left = int(LUX_COOLDOWN_SECONDS * premium.cdf(user_id)) - (now - last_ts)
         if row and left > 0:
             return ("wait", left)
-        gained = random.randint(LUX_MIN, LUX_MAX) * premium.mult(user_id)
+        gained = max(1, int(random.randint(LUX_MIN, LUX_MAX) * premium.mult(user_id) * boost))
         new_points = points + gained
         _exec(
             """
@@ -949,7 +950,8 @@ def build_help() -> str:
         "• Ставка от 10 до 5000 MOGG, можно «все»\n\n"
         "<b>Группы</b>\n"
         "• Настройки — что включено в этой группе; админам: Казино выкл, Ограбления выкл, Рейтинг групп вкл\n"
-        "• Группа — сводка и место среди групп, Топ групп — общий рейтинг, Пригласить — ссылка на бота\n\n"
+        "• Группа — сводка и место среди групп, Топ групп — общий рейтинг, Пригласить — ссылка на бота, Рефералы — сколько групп засчитано\n"
+        "• Мой питомец, Промокод КОД — питомцы и промокоды (магазин, яйца и бусты в приложении)\n\n"
         "<b>Игры (награда в MOGG-коинах)</b>\n"
         "• Кто быстрее — вопрос (можно: скорость / логика / музыка)\n"
         "• /fast — задание на скорость\n"
@@ -1029,21 +1031,23 @@ async def send_card_gif(update: Update, level: int, text: str) -> bool:
         return False
     msg = update.effective_message
     skin = await asyncio.to_thread(miniapp.equipped_skin, user.id)
-    fid = await asyncio.to_thread(miniapp.gif_file_id, skin, level)
+    bg = await asyncio.to_thread(miniapp.equipped_bg, user.id)
+    pet = await asyncio.to_thread(miniapp.active_pet, user.id)
+    fid = await asyncio.to_thread(miniapp.gif_file_id, skin, level, bg, pet)
     if fid:
         try:
             await msg.reply_animation(animation=fid, caption=text, parse_mode=ParseMode.HTML)
             return True
         except Exception as e:  # file_id мог устареть — пересоберём
             log.warning("file_id карточки не подошёл (%r), собираю заново", e)
-    path = await asyncio.to_thread(miniapp.render_card, skin, level)
+    path = await asyncio.to_thread(miniapp.render_card, skin, level, bg, pet)
     if not path:
         return False
     with open(path, "rb") as f:
         sent = await msg.reply_animation(animation=f, caption=text, parse_mode=ParseMode.HTML)
     new_id = getattr(getattr(sent, "animation", None), "file_id", None)
     if new_id:
-        await asyncio.to_thread(miniapp.gif_file_id_save, skin, level, new_id)
+        await asyncio.to_thread(miniapp.gif_file_id_save, skin, level, new_id, bg, pet)
     return True
 
 
@@ -2621,7 +2625,7 @@ async def handle_game_message(update, context, chat, user) -> bool:
         if game["check"](text):
             elapsed = time.monotonic() - game.get("sent_at", time.monotonic())
             finish_game(chat.id)
-            reward = captcha_reward(elapsed) if kind == "captcha" else game["reward"]
+            reward = captcha_amount(user.id, elapsed) if kind == "captcha" else game["reward"]
             tail = f"\n⏱ Код введён за {elapsed:.2f} с (чем быстрее, тем больше MOGG)" if kind == "captcha" else ""
             await award_win(update, user, reward, tail=tail)
             return True
@@ -2835,22 +2839,11 @@ def detect_command(text: str, bot_username: str | None):
 
 
 async def count_task_command(update: Update, user) -> None:
-    """Задание «использовать 50 команд бота»: считаем команды, на 50-й промокод приходит ТОЛЬКО в личку."""
+    """Задания в приложении (например «50 команд»): считаем команды, награду человек забирает во вкладке заданий."""
     if not MINIAPP_OK or user is None:
         return
     try:
-        code = await asyncio.to_thread(miniapp.task_count_command, user.id)
-        if not code:
-            return
-        bot = update.effective_message.get_bot()
-        try:
-            await bot.send_message(user.id, f"🎉 Задание выполнено: 50 команд!\nТвой личный промокод на 500 MOGG: {code}\n"
-                                            f"Активируй: /promo {code} или в приложении, вкладка «Промо».")
-            if update.effective_chat.type != "private":
-                await update.effective_message.reply_text("🎉 Задание выполнено! Промокод отправил тебе в личку.")
-        except Exception:
-            await update.effective_message.reply_text("🎉 Задание выполнено! Напиши мне в личку /start, и промокод "
-                                                      "будет в приложении, вкладка «Промо».")
+        await asyncio.to_thread(miniapp.track_command, user.id)
     except Exception as e:
         log.warning("Счётчик заданий: %r", e)
 
@@ -2943,7 +2936,9 @@ async def on_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ------------------------------------------------- личка: меню и магазин --
 def webapp_url() -> str:
     url = os.environ.get("WEBAPP_URL", "").strip().rstrip("/")
-    return url if url.startswith("https://") else ""
+    if not url.startswith("https://"):
+        return ""
+    return url if url.endswith("/hub") else url + "/hub"   # главная страница приложения: игры, магазин, питомцы, рефералы
 
 
 def menu_keyboard() -> InlineKeyboardMarkup:
@@ -2977,7 +2972,7 @@ def menu_text(user_id: int) -> str:
         "«Кто быстрее», «Испорченный телефон», муз-баттл и другие). Здесь их можно потратить:\n"
         "• на титулы: виден рядом с твоим именем в группе, которую ты выберешь;\n"
         "• на платные РП-команды: покупаются один раз и работают во всех группах.\n\n"
-        "➕ Добавь меня в свою группу кнопкой ниже: +2000 MOGG, если там от 10 человек. У каждой группы свой топ и свои игры."
+        "➕ Добавь меня в свои группы кнопкой ниже: за каждую группу от 10 человек есть награды (приложение → Рефералы), за 50 групп главный приз — 100 000 MOGG. У каждой группы свой топ и свой лукс с нуля."
     )
 
 
@@ -3219,6 +3214,49 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ------------------------------------------------------ запуск и проверки --
+_BOT = None   # ставятся при запуске, нужны для личных сообщений из потоков мини-приложения
+_LOOP = None
+
+
+def notify_user(user_id: int, text: str) -> None:
+    """Личное сообщение игроку из любого потока (мини-приложение, лотерея)."""
+    if _BOT is None or _LOOP is None:
+        return
+    try:
+        asyncio.run_coroutine_threadsafe(_BOT.send_message(user_id, text, parse_mode="HTML"), _LOOP)
+    except Exception as e:
+        log.warning("notify_user: %s", e)
+
+
+def find_user_by_username(username: str):
+    row = db_run("SELECT user_id FROM members WHERE lower(username) = lower(?) LIMIT 1", (username.lstrip("@"),), "one")
+    return int(row[0]) if row else None
+
+
+def captcha_amount(uid: int, elapsed: float) -> int:
+    """Награда за капчу с учётом буста и питомца (формула и задания в miniapp.py)."""
+    if not MINIAPP_OK:
+        return captcha_reward(elapsed)
+    try:
+        base = miniapp.captcha_reward(elapsed)
+        mult = miniapp.boost_mult(uid, "captcha") * (1 + miniapp.pet_bonus_pct(uid) / 100.0)
+        miniapp.task_track(uid, "captcha")
+        return max(1, int(base * mult))
+    except Exception as e:
+        log.warning("captcha_amount: %s", e)
+        return captcha_reward(elapsed)
+
+
+def aura_boost_mult(uid: int) -> float:
+    """Буст ауры и бонус питомца. Считается ДО блокировки базы."""
+    if not MINIAPP_OK:
+        return 1.0
+    try:
+        return miniapp.boost_mult(uid, "aura") * (1 + miniapp.pet_bonus_pct(uid) / 100.0)
+    except Exception:
+        return 1.0
+
+
 def setup_miniapp() -> bool:
     """Подключаем мини-приложение к базе и командам бота."""
     global MINIAPP_OK
@@ -3232,6 +3270,9 @@ def setup_miniapp() -> bool:
             secret_idx=SECRET_IDX, per_level=LUX_POINTS_PER_LEVEL, tz=TZ_OFFSET_HOURS,
             token=lambda: os.environ.get("BOT_TOKEN", "").strip(),
             premium_mult=premium.mult, premium_info=premium.info,
+            aura_add=lambda chat_id, user_id, amount: lux_add(chat_id, user_id, amount),
+            notify=notify_user, find_user=find_user_by_username,
+            bot_username=lambda: BOT_USERNAME,
         )
         miniapp.init_schema()
         MINIAPP_OK = True
@@ -3248,9 +3289,10 @@ async def heartbeat():
 
 
 async def post_init(app: Application):
-    global BOT_USERNAME
+    global BOT_USERNAME, _BOT, _LOOP
     me = await app.bot.get_me()
     BOT_USERNAME = me.username or ""
+    _BOT, _LOOP = app.bot, asyncio.get_running_loop()
     log.info("Подключение к Telegram успешно: @%s (id %s)", me.username, me.id)
 
     # Если раньше был включён webhook, polling не получит сообщения.
