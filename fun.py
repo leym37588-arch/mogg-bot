@@ -8,6 +8,7 @@
   • гороскоп, правда или действие, магический шар — просто для веселья.
 """
 
+import asyncio
 import html
 import random
 import re
@@ -190,6 +191,10 @@ async def settle(update, user, bet: int, payout: int, text: str) -> bool:
         line = "\n🤝 Ничья, ставка возвращена"
     else:
         line = f"\n💸 {mu(user)} теряет <b>{money(bet - payout)} MOGG</b>"
+    if bet and payout < bet and g("MINIAPP_OK"):   # страховка из магазина возвращает часть проигрыша
+        back = g("miniapp").casino_insure(user.id, bet - payout)
+        if back:
+            line += f"\n🛡 Страховка вернула <b>+{money(back)} MOGG</b>"
     bal = f"\nБаланс: {money(g('coins_get')(user.id))} MOGG" if bet else ""
     await say(update, text + line + bal)
     return True
@@ -428,6 +433,9 @@ async def rob(update, ctx, chat, user, t: str):
     if tgt.id == user.id or tgt.id == ctx.bot.id:
         await say(update, "Себя и бота грабить не получится 😄")
         return True
+    if g("MINIAPP_OK") and g("miniapp").has_shield(tgt.id):   # щит из магазина
+        await say(update, f"🛡 У {g('iris_cmds').men(tgt)} включён щит, ограбить не получится.")
+        return True
     victim, mine = g("coins_get")(tgt.id), g("coins_get")(user.id)
     if victim < 1000:
         await say(update, "У жертвы слишком мало MOGG, овчинка выделки не стоит.")
@@ -543,6 +551,30 @@ async def horoscope(update, user):
     return True
 
 
+# ---------------------------------------------- питомцы и промокоды (miniapp) ----
+async def promo_cmd(update, user, code: str) -> bool:
+    if not g("MINIAPP_OK"):
+        return False
+    res = await asyncio.to_thread(g("miniapp").promo_redeem, user.id, code)
+    if res.get("error"):
+        await say(update, f"🎟 {html.escape(str(res['error']))}")
+    else:
+        await say(update, f"🎟 Промокод принят: {html.escape(str(res.get('text', '')))}\nБаланс: {money(g('coins_get')(user.id))} MOGG")
+    return True
+
+
+async def pet_cmd(update, user) -> bool:
+    if not g("MINIAPP_OK"):
+        return False
+    path = await asyncio.to_thread(g("miniapp").render_pet_card, user.id)
+    if not path:
+        await say(update, "У тебя пока нет активного питомца. Яйца и питомцы: приложение → Питомцы 🐾")
+        return True
+    with open(path, "rb") as fh:
+        await update.effective_message.reply_animation(animation=fh)
+    return True
+
+
 # ------------------------------------------------------------- главная ----
 BET = r"(\d{1,9}|все)"
 
@@ -597,6 +629,12 @@ async def handle(update, ctx, chat, user, t: str, low: str) -> bool:
         return await rob(update, ctx, chat, user, t)
     if low in ("богачи", "топ богачей", "топ богатых", "богатые", "топ могг", "топ монет"):
         return await rich_top(update, chat)
+
+    m = re.fullmatch(r"(?:промокод|промо|promo) (\S+)", low)
+    if m:
+        return await promo_cmd(update, user, m.group(1))
+    if low == "мой питомец":
+        return await pet_cmd(update, user)
 
     if low == "гороскоп":
         return await horoscope(update, user)
