@@ -5,7 +5,7 @@ MOGG-коины, рамки, ники и купленные команды у ч
 
 Что добавляет этот модуль:
   • приветствие, когда бота добавили в новую группу;
-  • награда тому, кто добавил бота в группу (один раз на группу, от MIN_MEMBERS участников);
+  • запись о том, кто добавил бота в группу (для вкладки «Рефералы» в приложении: награды за число групп);
   • настройки группы для админов: Настройки, Казино вкл/выкл, Ограбления вкл/выкл, Рейтинг групп вкл/выкл;
   • Группа — сводка по своей группе, Топ групп — общий рейтинг (только группы, которые сами включили);
   • Пригласить — ссылка, чтобы добавить бота в свою группу.
@@ -19,8 +19,7 @@ from telegram.ext import ChatMemberHandler, ContextTypes
 
 G = None
 
-INVITE_REWARD = 2000   # MOGG тому, кто добавил бота
-MIN_MEMBERS = 10       # награда только за группы от стольки участников (чтобы не фармили пустыми)
+MIN_MEMBERS = 10       # группа идёт в зачёт рефералов, если в ней от стольки человек (остальные условия: miniapp.py)
 
 DEFAULTS = {"casino": 1, "rob": 1, "ranking": 0}
 LABELS = {
@@ -55,7 +54,12 @@ def ensure() -> None:
     run = g("db_run")
     run("""CREATE TABLE IF NOT EXISTS chat_settings (chat_id BIGINT NOT NULL, key TEXT NOT NULL, val BIGINT NOT NULL,
            PRIMARY KEY (chat_id, key))""")
-    run("""CREATE TABLE IF NOT EXISTS group_refs (chat_id BIGINT PRIMARY KEY, inviter_id BIGINT NOT NULL, ts BIGINT NOT NULL)""")
+    run("""CREATE TABLE IF NOT EXISTS group_refs (chat_id BIGINT PRIMARY KEY, inviter_id BIGINT NOT NULL,
+           ts BIGINT NOT NULL DEFAULT 0, tg_members BIGINT NOT NULL DEFAULT 0)""")
+    try:  # таблица могла быть создана старой версией без этой колонки
+        run("ALTER TABLE group_refs ADD COLUMN tg_members BIGINT NOT NULL DEFAULT 0")
+    except Exception:
+        pass
     _ready = True
 
 
@@ -124,8 +128,25 @@ async def ranking_cmd(update) -> bool:
 
 async def invite_cmd(update, ctx) -> bool:
     await say(update, f"➕ Добавь меня в свою группу: https://t.me/{ctx.bot.username}?startgroup=true\n"
-                      f"Если в группе от {MIN_MEMBERS} человек, получишь <b>{INVITE_REWARD} MOGG</b> "
-                      f"(один раз за каждую группу). Там будет свой топ и свои игры.")
+                      f"Там будет свой топ и свой лукс с нуля. За группы от {MIN_MEMBERS} человек есть награды: "
+                      f"приложение → вкладка «Рефералы» (за 50 групп главный приз 100 000 MOGG).")
+    return True
+
+
+async def refs_cmd(update, user) -> bool:
+    if not g("MINIAPP_OK"):
+        return False
+    r = await __import__("asyncio").to_thread(g("miniapp").ref_view, user.id)
+    nxt = next((t for t in r["tiers"] if t["status"] == "locked"), None)
+    ready = sum(1 for t in r["tiers"] if t["status"] == "ready")
+    text = f"👥 <b>Рефералы {g('mention_user')(user)}</b>\nЗасчитано групп: <b>{r['count']}</b> из {r['max']}"
+    if r["pending"]:
+        text += f" (на проверке: {r['pending']})"
+    if ready:
+        text += f"\n🎁 Ждут награды: {ready}, забери в приложении"
+    if nxt:
+        text += f"\nСледующая награда за {nxt['n']} групп: {nxt['text']}"
+    await say(update, text + "\nДобавить бота: команда «Пригласить»")
     return True
 
 
@@ -142,6 +163,8 @@ async def handle(update, ctx, chat, user, low: str) -> bool:
         return await ranking_cmd(update)
     if low in ("пригласить", "добавить бота", "добавить в группу"):
         return await invite_cmd(update, ctx)
+    if low in ("рефералы", "мои рефералы"):
+        return await refs_cmd(update, user)
     for name, key in NAMES.items():
         for word, on in (("вкл", True), ("выкл", False), ("on", True), ("off", False)):
             if low == f"{name} {word}":
@@ -190,23 +213,19 @@ async def on_my_chat_member(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         count = await ctx.bot.get_chat_member_count(chat.id)
     except Exception:
         count = 0
-    if count < MIN_MEMBERS:
-        try:
-            await ctx.bot.send_message(inviter.id, f"👋 Спасибо, что добавил меня! Награда {INVITE_REWARD} MOGG даётся за группы "
-                                                   f"от {MIN_MEMBERS} человек. Группа «{html.escape(chat.title or '')}» пока меньше.",
-                                       parse_mode="HTML")
-        except Exception:
-            pass
-        return
-    g("db_run")("INSERT INTO group_refs (chat_id, inviter_id, ts) VALUES (?, ?, ?) ON CONFLICT(chat_id) DO NOTHING",
-                (chat.id, inviter.id, int(time.time())))
-    g("coins_add")(inviter.id, INVITE_REWARD)
+    g("db_run")("INSERT INTO group_refs (chat_id, inviter_id, ts, tg_members) VALUES (?, ?, ?, ?) ON CONFLICT(chat_id) DO NOTHING",
+                (chat.id, inviter.id, int(time.time()), int(count)))
+    title = html.escape(chat.title or "группа")
+    if count >= MIN_MEMBERS:
+        note = (f"👥 Группа «{title}» записана на тебя. Она засчитается в Рефералах, когда бот увидит в ней 5 разных людей "
+                f"(пусть напишут пару сообщений). Награды: приложение → Рефералы.")
+    else:
+        note = (f"👋 Спасибо, что добавил меня в «{title}»! Сейчас там {count} чел., а для Рефералов нужно от {MIN_MEMBERS}. "
+                f"Когда группа вырастет, она засчитается сама.")
     try:
-        await ctx.bot.send_message(inviter.id, f"🎉 Ты добавил меня в «{html.escape(chat.title or 'группу')}»: <b>+{INVITE_REWARD} MOGG</b>!",
-                                   parse_mode="HTML")
+        await ctx.bot.send_message(inviter.id, note, parse_mode="HTML")
     except Exception:
-        await ctx.bot.send_message(chat.id, f"🎉 {g('mention')(inviter.id, inviter.username, inviter.first_name)} получил "
-                                            f"<b>{INVITE_REWARD} MOGG</b> за добавление бота!", parse_mode="HTML")
+        pass
 
 
 def register(app) -> None:
