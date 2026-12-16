@@ -198,9 +198,8 @@ h2 small{letter-spacing:0;text-transform:none;font-weight:600;font-size:12px}
     <button class="on" data-tab="profile"><span>👤</span>Профиль</button>
     <button data-tab="cases"><span>🎁</span>Кейсы</button>
     <button data-tab="advent"><span>🎄</span>Адвент</button>
-    <button data-tab="games"><span>🎮</span>Игры</button>
-    <button data-tab="promo"><span>🏷</span>Промо</button>
-    <button data-tab="admin" id="navAdmin" style="display:none"><span>🛠</span>Админ</button>
+    <button data-href="/hub"><span>🧩</span>Хаб</button>
+    <button data-href="/hub?tab=ref"><span>👥</span>Рефералы</button>
   </nav>
 </div>
 <div id="shade"></div>
@@ -248,10 +247,9 @@ async function load() {
   renderAll();
 }
 function renderAll() {
-  renderProfile(); renderCases(); renderAdvent(); renderGames(); renderPromo();
-  const adm = !!S.is_admin; $('#navAdmin').style.display = adm ? '' : 'none';
-  const n = adm ? 6 : 5; $('#nav').style.setProperty('--n', n); $('#pill').style.setProperty('--n', n);
-  if (adm) renderAdmin();
+  // игры, магазин, питомцы, промокоды, рефералы и админка живут на странице «Хаб» (/hub)
+  renderProfile(); renderCases(); renderAdvent();
+  const n = 5; $('#nav').style.setProperty('--n', n); $('#pill').style.setProperty('--n', n);
 }
 const freeTotal = () => S.cases.reduce((a, c) => a + (c.free || 0), 0);
 
@@ -544,6 +542,7 @@ function closeSheet() { $('#shade').classList.remove('on'); $('#sheet').classLis
 $('#shade').onclick = () => { if (!$('#shade').dataset.lock) closeSheet(); };
 
 document.querySelectorAll('#nav button').forEach((b, i) => b.onclick = () => {
+  if (b.dataset.href) { location.href = b.dataset.href + location.hash; return; }
   if (b.dataset.tab === tab) { $('#scroll').scrollTo({ top: 0, behavior: 'smooth' }); return; }
   tab = b.dataset.tab; hap();
   document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('on', x === b));
@@ -552,7 +551,6 @@ document.querySelectorAll('#nav button').forEach((b, i) => b.onclick = () => {
   $('#scroll').scrollTop = 0;
 });
 </script>
-<script src="/games.js"></script>
 <script>load();</script>
 </body>
 </html>
