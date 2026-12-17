@@ -1,6 +1,5 @@
-"""MOGG BOT — дополнения к боту: счётчик команд для заданий, /promo, /tasks.
-Подключение в main.py одной строкой после создания application:   import extras; extras.register(application)
-"""
+"""MOGG BOT — дополнения: счётчик команд для заданий, /promo, /tasks (в личке с ботом).
+Подключается в main.py: extras.register(application)."""
 import asyncio
 import time
 
@@ -19,12 +18,9 @@ async def _track(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     now = time.time()
     if now - _seen.get(u.id, 0) > 600:
         _seen[u.id] = now
-        await asyncio.to_thread(miniapp.record_user, {"id": u.id, "username": u.username, "first_name": u.first_name})
+        await asyncio.to_thread(miniapp.touch_user, {"id": u.id, "username": u.username, "first_name": u.first_name})
     if msg.text and msg.text.startswith("/") and update.effective_chat.type == "private":  # в группах команды считает main.py
-        code = await asyncio.to_thread(miniapp.task_count_command, u.id)
-        if code:
-            await msg.reply_text(f"🎉 Задание выполнено: 50 команд!\nТвой промокод на 500 MOGG: {code}\n"
-                                 f"Активируй: /promo {code} или в приложении, вкладка «Промо».")
+        await asyncio.to_thread(miniapp.track_command, u.id)
 
 
 async def _promo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -36,19 +32,22 @@ async def _promo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("Напиши так: /promo КОД")
         return
     res = await asyncio.to_thread(miniapp.promo_redeem, u.id, ctx.args[0])
-    if "error" in res:
-        await msg.reply_text("❌ " + res["error"])
+    if res.get("error"):
+        await msg.reply_text("❌ " + str(res["error"]))
     else:
-        await msg.reply_text("✅ Промокод активирован:\n" + "\n".join(res["got"]) + f"\nБаланс: {res['balance']} MOGG")
+        await msg.reply_text(f"✅ Промокод активирован: {res.get('text', '')}\nБаланс: {res.get('balance', 0)} MOGG")
 
 
 async def _tasks(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private":
-        await update.effective_message.reply_text("Задания и промокоды смотри у меня в личке: /tasks")
+        await update.effective_message.reply_text("Задания смотри у меня в личке: /tasks")
         return
     rows = await asyncio.to_thread(miniapp.tasks_view, update.effective_user.id)
-    await update.effective_message.reply_text("\n".join(
-        f"{'✅' if t['done'] else '▫️'} {t['title']}: {t['n']}/{t['goal']}" + (f"\nПромокод: {t['code']}" if t.get('code') else "") for t in rows))
+    lines = []
+    for t in rows:
+        mark = "✅" if t["claimed"] else ("🎁" if t["done"] else "▫️")
+        lines.append(f"{mark} {t['title']}: {t['progress']}/{t['target']} (награда: {t['reward']})")
+    await update.effective_message.reply_text("📋 Задания\n" + "\n".join(lines) + "\n\nНаграду забирай в приложении, вкладка «Промо».")
 
 
 def register(app: Application):
