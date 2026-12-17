@@ -423,13 +423,14 @@ _rng = random.SystemRandom()
 
 
 def roll_case(case: dict) -> str:
-    r = _rng.uniform(0, sum(c for _, c in case["items"]))
+    items = [(sk, c) for sk, c in case["items"] if skin_ready(sk)] or case["items"]   # без битых картинок
+    r = _rng.uniform(0, sum(c for _, c in items))
     acc = 0.0
-    for skin, chance in case["items"]:
+    for skin, chance in items:
         acc += chance
         if r < acc:
             return skin
-    return case["items"][0][0]
+    return items[0][0]
 
 
 def build_reel(case: dict, winner: str, length: int = 46, win_index: int = 38):
@@ -1735,14 +1736,47 @@ def _frame_roots():
     return [c for c in out if c and os.path.isdir(c)]
 
 
+# Старые папки с рамками (как они лежали в репозитории до r10): новая папка -> старая. Если новых файлов нет, берём старые.
+LEGACY_FRAME_FOLDERS = {
+    "10_dota_immortal": "g1_immortal", "11_dota_torn": "g2_torn", "15_blocks": "g3_blocks", "16_adventure": "g4_adventure",
+    "17_neon": "g5_neon", "18_capsule": "g6_capsule",
+    "19_garland": "n1_garland", "20_wreath": "n2_wreath", "21_santa": "n3_santa", "22_candy": "n4_candy",
+    "23_frost": "n5_frost", "24_baubles": "n6_baubles",
+    "25_pumpkin": "h1_pumpkin", "26_ghosts": "h2_ghosts", "27_hearts": "h3_hearts", "28_flowers": "h4_flowers",
+    "29_party": "h5_party", "30_fireworks": "h6_fireworks",
+    "31_sabers": "m1_sabers", "32_matrix": "m2_matrix", "33_wizard": "m3_wizard", "34_onering": "m4_onering",
+    "35_cosmos": "m5_cosmos", "36_bioglow": "m6_bioglow", "37_film": "m7_film",
+}
+
+
 def find_frame(folder: str, fname: str):
     """Ищет файл рамки где угодно: <корень>/<папка>/<файл> или просто <корень>/<файл>
-    (на случай, если файлы загрузили на GitHub россыпью, без папки)."""
+    (на случай, если файлы загрузили на GitHub россыпью, без папки). Если новой папки нет,
+    пробует старую (g1_immortal, n1_garland и т.д.)."""
     for r in _frame_roots():
         for p in (os.path.join(r, folder, fname), os.path.join(r, fname)):
             if os.path.isfile(p):
                 return p
+    old = LEGACY_FRAME_FOLDERS.get(folder)
+    m = re.fullmatch(r"(.+)_level_(\d+)\.webp", fname)
+    if old and m:
+        old_name = f"{old}_level_{m.group(2)}.webp"
+        for r in _frame_roots():
+            for p in (os.path.join(r, old, old_name), os.path.join(r, old_name)):
+                if os.path.isfile(p):
+                    return p
     return None
+
+
+_ready_cache = {}
+
+
+def skin_ready(skin: str) -> bool:
+    """Есть ли у рамки файлы картинок. Рамки без файлов не выпадают из кейсов, чтобы не показывать битые картинки."""
+    if skin not in _ready_cache:
+        sk = SKINS[skin]
+        _ready_cache[skin] = all(find_frame(sk["folder"], f"{sk['prefix']}_level_{i:02d}.webp") for i in (1, FRAME_VARIANTS))
+    return _ready_cache[skin]
 
 
 def frames_root():
@@ -1805,6 +1839,8 @@ def _asset(*parts):
         p = os.path.join(root, *parts)
         if os.path.isfile(p):
             return p
+    if len(parts) > 1 and parts[0] == "pets":   # питомцев могли залить в корень репозитория без папки pets/
+        return _asset(*parts[1:])
     return None
 
 
@@ -2238,9 +2274,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(403, {"error": "Нет доступа."})
                 return self._json(200, admin_state())
             self._send(404, b"not found", "text/plain")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return   # человек закрыл приложение или картинку на середине загрузки, это не ошибка
         except Exception as e:
             log.exception("GET %s: %r", self.path, e)
-            self._json(500, {"error": "Ошибка сервера."})
+            try:
+                self._json(500, {"error": "Ошибка сервера."})
+            except Exception:
+                pass
 
     def do_POST(self):
         try:
@@ -2332,9 +2373,14 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self._json(400, {"error": str(e)})
             self._send(404, b"not found", "text/plain")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return   # человек закрыл приложение или картинку на середине загрузки, это не ошибка
         except Exception as e:
             log.exception("POST %s: %r", self.path, e)
-            self._json(500, {"error": "Ошибка сервера."})
+            try:
+                self._json(500, {"error": "Ошибка сервера."})
+            except Exception:
+                pass
 
 
 _server = None
@@ -2346,6 +2392,7 @@ def _keepalive_loop(url: str, every: int = 240):
     import urllib.request
     time.sleep(30)
     ok_logged = False
+    fails = 0
     while True:
         try:
             req = urllib.request.Request(url.rstrip("/") + "/healthz",
@@ -2354,8 +2401,11 @@ def _keepalive_loop(url: str, every: int = 240):
                 if not ok_logged:
                     log.info("Keepalive: публичный адрес отвечает (%s), дальше пишу только ошибки.", r.status)
                     ok_logged = True
+                fails = 0
         except Exception as e:
-            log.warning("Keepalive: не удалось зайти на %s: %r", url, e)
+            if ok_logged or fails == 0 or fails % 30 == 0:   # не засоряем лог одним и тем же
+                log.warning("Keepalive: не удалось зайти на %s: %r (это не ломает бота; отключить: KEEPALIVE=0)", url, e)
+            fails += 1
             ok_logged = False
         time.sleep(every)
 
