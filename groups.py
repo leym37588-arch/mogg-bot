@@ -56,10 +56,14 @@ def ensure() -> None:
            PRIMARY KEY (chat_id, key))""")
     run("""CREATE TABLE IF NOT EXISTS group_refs (chat_id BIGINT PRIMARY KEY, inviter_id BIGINT NOT NULL,
            ts BIGINT NOT NULL DEFAULT 0, tg_members BIGINT NOT NULL DEFAULT 0)""")
-    try:  # таблица могла быть создана старой версией без этой колонки
-        run("ALTER TABLE group_refs ADD COLUMN tg_members BIGINT NOT NULL DEFAULT 0")
-    except Exception:
-        pass
+    # таблица могла быть создана старой версией без этой колонки; в Postgres IF NOT EXISTS не даёт ошибки, в SQLite он не поддерживается
+    for sql in ("ALTER TABLE group_refs ADD COLUMN IF NOT EXISTS tg_members BIGINT NOT NULL DEFAULT 0",
+                "ALTER TABLE group_refs ADD COLUMN tg_members BIGINT NOT NULL DEFAULT 0"):
+        try:
+            run(sql)
+            break
+        except Exception:
+            continue
     _ready = True
 
 
