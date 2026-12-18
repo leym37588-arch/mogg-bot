@@ -108,6 +108,7 @@ def dup_refund(skin_key: str, price: int = 0) -> int:
 
 
 CASE_PRICE = 500 * PRICE_SCALE
+CASE_CATEGORY_ICONS = {"classic": "🗝", "games": "🎮", "dota": "⚔️", "new_year": "🎄", "holidays": "🎉", "movies": "🎬"}
 CASE_CATEGORIES = [("classic", "Классика"), ("games", "Игры"), ("dota", "Dota"), ("new_year", "Новый год"),
                    ("holidays", "Праздники"), ("movies", "Кино")]
 # Кейсы. chance — проценты, в сумме 100.
@@ -312,6 +313,7 @@ def init_schema():
         """CREATE TABLE IF NOT EXISTS effects (user_id BIGINT NOT NULL, kind TEXT NOT NULL, until_ts BIGINT NOT NULL DEFAULT 0, extra BIGINT NOT NULL DEFAULT 0, extra2 BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (user_id, kind))""",
         """CREATE TABLE IF NOT EXISTS farm_levels (user_id BIGINT PRIMARY KEY, level BIGINT NOT NULL DEFAULT 1)""",
         """CREATE TABLE IF NOT EXISTS lottery_tickets (period TEXT NOT NULL, user_id BIGINT NOT NULL, qty BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (period, user_id))""",
+        """CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, ts BIGINT NOT NULL DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS ref_claims (user_id BIGINT NOT NULL, tier BIGINT NOT NULL, choice TEXT, ts BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (user_id, tier))""",
         """CREATE TABLE IF NOT EXISTS group_refs (chat_id BIGINT PRIMARY KEY, inviter_id BIGINT NOT NULL, ts BIGINT NOT NULL DEFAULT 0, tg_members BIGINT NOT NULL DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS lottery_draws (period TEXT PRIMARY KEY, winner BIGINT NOT NULL, pot BIGINT NOT NULL, tickets BIGINT NOT NULL, ts BIGINT NOT NULL DEFAULT 0)""",
@@ -320,9 +322,81 @@ def init_schema():
         for q in ddl:
             B.db_exec(q)
     log.info("Мини-приложение: таблицы готовы.")
+    try:
+        migrate_legacy()
+    except Exception as e:   # миграция не должна мешать запуску
+        log.warning("Перенос данных со старой версии: %r", e)
 
 
 _op_lock = threading.RLock()  # чтобы покупки/награды не пересекались
+
+
+# ============================================ перенос данных со старой версии (до r10) ====
+# В r10 у части рамок и кейса «Новый год» поменялись названия. В базе у игроков лежат старые, и без переноса
+# рамки «пропадают» (данные целы, но новая версия их не узнаёт). Перенос безопасно запускать сколько угодно раз.
+LEGACY_SKIN_KEYS = {
+    "g1_immortal": "dota_immortal", "g2_torn": "dota_torn", "g3_blocks": "blocks", "g4_adventure": "adventure",
+    "g5_neon": "neon", "g6_capsule": "capsule",
+    "n1_garland": "garland", "n2_wreath": "wreath", "n3_santa": "santa", "n4_candy": "candy", "n5_frost": "frost", "n6_baubles": "baubles",
+    "h1_pumpkin": "pumpkin", "h2_ghosts": "ghosts", "h3_hearts": "hearts", "h4_flowers": "flowers", "h5_party": "party", "h6_fireworks": "fireworks",
+    "m1_sabers": "sabers", "m2_matrix": "matrix", "m3_wizard": "wizard", "m4_onering": "onering", "m5_cosmos": "cosmos",
+    "m6_bioglow": "bioglow", "m7_film": "film",
+}
+LEGACY_CASE_KEYS = {"newyear": "new_year"}
+
+
+def _table_exists(name: str) -> bool:
+    for sql in ("SELECT 1 FROM information_schema.tables WHERE table_name = ?",
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"):
+        try:
+            return bool(B.db_run(sql, (name,), "one"))
+        except Exception:
+            continue
+    return False
+
+
+def _map_rewards(rw: dict) -> dict:
+    """Старые названия рамок и кейсов внутри награды промокода -> новые."""
+    rw = dict(rw or {})
+    if rw.get("skins"):
+        rw["skins"] = [LEGACY_SKIN_KEYS.get(x, x) for x in rw["skins"]]
+    if rw.get("cases"):
+        rw["cases"] = {LEGACY_CASE_KEYS.get(k, k): v for k, v in rw["cases"].items()}
+    return rw
+
+
+def migrate_legacy() -> None:
+    moved = 0
+    for old, new in LEGACY_SKIN_KEYS.items():
+        moved += int((_q_one("SELECT COUNT(*) FROM skins_owned WHERE skin = ?", (old,)) or [0])[0])
+        _w("INSERT INTO skins_owned (user_id, skin, got_ts) SELECT user_id, CAST(? AS TEXT), got_ts FROM skins_owned "
+           "WHERE skin = ? ON CONFLICT(user_id, skin) DO NOTHING", (new, old))
+        _w("DELETE FROM skins_owned WHERE skin = ?", (old,))
+        _w("UPDATE skin_equipped SET skin = ? WHERE skin = ?", (new, old))
+        _w("UPDATE advent_claims SET value = ? WHERE kind = 'skin' AND value = ?", (new, old))
+    for old, new in LEGACY_CASE_KEYS.items():
+        _w("INSERT INTO cases_inv (user_id, case_key, qty) SELECT user_id, CAST(? AS TEXT), qty FROM cases_inv WHERE case_key = ? "
+           "ON CONFLICT(user_id, case_key) DO UPDATE SET qty = cases_inv.qty + excluded.qty", (new, old))
+        _w("DELETE FROM cases_inv WHERE case_key = ?", (old,))
+    if moved:
+        log.info("Перенос: рамок со старыми названиями переименовано: %s", moved)
+    if _q_one("SELECT 1 FROM migrations WHERE name = ?", ("r9_to_r10",)):
+        return
+    if _table_exists("promos"):   # промокоды старой версии
+        for code, rewards, mx, uses, exp, owner, active, note in _q_all(
+                "SELECT code, rewards, max_uses, uses, expires_ts, owner, active, note FROM promos"):
+            try:
+                rw = json.dumps(_map_rewards(json.loads(rewards)), ensure_ascii=False)
+            except Exception:
+                rw = rewards
+            _w("INSERT INTO promocodes (code, rewards, max_uses, uses, expires_ts, owner_id, active, note, created_ts) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(code) DO NOTHING",
+               (code, rw, int(mx), int(uses), int(exp), int(owner), int(active), note, _now()))
+    if _table_exists("app_users"):   # ники для поиска игроков из админки
+        _w("INSERT INTO users_seen (user_id, username, name, ts) SELECT user_id, username, name, seen_ts FROM app_users WHERE user_id > 0 "
+           "ON CONFLICT(user_id) DO NOTHING")
+    _w("INSERT INTO migrations (name, ts) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", ("r9_to_r10", _now()))
+    log.info("Перенос данных со старой версии: готово.")
 
 
 def _now() -> int:
@@ -525,7 +599,7 @@ def advent_claim(uid: int, day: int):
             new = give_skin(uid, val)
             result.update({"skin": val, "title": SKINS[val]["title"], "rarity": SKINS[val]["rarity"], "new": new})
             if not new:
-                refund = DUP_REFUND.get(SKINS[val]["rarity"], 0)
+                refund = dup_refund(val, 0)
                 B.coins_add(uid, refund); result["refund"] = refund
         _w("INSERT INTO advent_claims (user_id, day, kind, value, ts) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, day) DO NOTHING",
            (uid, day, kind, str(val), _now()))
@@ -1694,6 +1768,8 @@ def state(uid: int, user: dict) -> dict:
             "balance": B.coins_get(uid), "equipped": equipped_skin(uid), "groups": groups, "skins": skins,
             "rarities": {k: {"name": n, "color": c} for k, (n, c) in RARITIES.items()},
             "cases": cases, "case_categories": [{"key": k, "title": t} for k, t in CASE_CATEGORIES],
+            "categories": [{"key": k, "title": t, "icon": CASE_CATEGORY_ICONS.get(k, "🗂")} for k, t in CASE_CATEGORIES],   # для страницы рамок и кейсов
+            "daily": {"available": False, "next_in": 0},   # ежедневный кейс теперь в «Хабе»
             "advent": advent_view(uid), "levels": [level_name(i) for i in range(B.secret_idx)],
             "frame_variants": FRAME_VARIANTS, "case_price": CASE_PRICE, "is_admin": is_admin(user)}
 
