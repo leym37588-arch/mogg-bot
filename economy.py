@@ -10,7 +10,7 @@ import time
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes, filters
 
-DAILY_CAP = 15000   # сколько MOGG в сутки можно набрать играми (это 3 кейса; без учёта премиум-множителя ×2/×3)
+DAILY_CAP = 50000   # сколько MOGG в сутки можно набрать играми в чате: капча, число, виселица и т.д. (это 10 кейсов; без учёта премиум-множителя ×2/×3)
 
 G = None
 
